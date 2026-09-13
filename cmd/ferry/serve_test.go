@@ -58,7 +58,7 @@ func readyDatabase(t *testing.T) string {
 }
 
 func TestRunServeAnswersAndShutsDown(t *testing.T) {
-	e := env(map[string]string{"DATABASE_URL": readyDatabase(t)})
+	e := env(map[string]string{"DATABASE_URL": readyDatabase(t), "TICKETS_DIR": t.TempDir()})
 	ctx, cancel := context.WithCancel(context.Background())
 	var logs bytes.Buffer
 
@@ -118,7 +118,7 @@ func TestRunServeStopsWhenARequiredVariableIsMissing(t *testing.T) {
 }
 
 func TestRunServeWarnsAboutAnUnstampedBinary(t *testing.T) {
-	e := env(map[string]string{"DATABASE_URL": readyDatabase(t)})
+	e := env(map[string]string{"DATABASE_URL": readyDatabase(t), "TICKETS_DIR": t.TempDir()})
 	ctx, cancel := context.WithCancel(context.Background())
 	var logs bytes.Buffer
 
@@ -135,12 +135,18 @@ func TestRunServeWarnsAboutAnUnstampedBinary(t *testing.T) {
 	}
 }
 
-func TestRunServeRefusesToStartWithoutTheAssets(t *testing.T) {
+// The worker is the only process that renders a boarding pass, so from v0.5.0
+// it is the one that needs the templates.
+func TestRunWorkerRefusesToStartWithoutTheAssets(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "assets")
-	err := runServe(context.Background(), nil,
-		env(map[string]string{"ASSETS_DIR": missing}), io.Discard)
+	err := runWorker(context.Background(), nil, env(map[string]string{
+		"DATABASE_URL": readyDatabase(t),
+		"PAYMENTS_URL": "http://127.0.0.1:1",
+		"ASSETS_DIR":   missing,
+		"TICKETS_DIR":  t.TempDir(),
+	}), io.Discard)
 	if err == nil {
-		t.Fatal("runServe with a missing asset directory returned no error")
+		t.Fatal("runWorker with a missing asset directory returned no error")
 	}
 	if !strings.Contains(err.Error(), missing) {
 		t.Errorf("error %q does not name the asset directory it looked in", err)
@@ -193,7 +199,7 @@ func TestRunServeStopsWhenTheDatabaseIsUnreachable(t *testing.T) {
 	defer cancel()
 
 	err := runServe(ctx, []string{"-addr", "127.0.0.1:18084"},
-		env(map[string]string{"DATABASE_URL": unreachableDatabase}), io.Discard)
+		env(map[string]string{"DATABASE_URL": unreachableDatabase, "TICKETS_DIR": t.TempDir()}), io.Discard)
 	if err == nil {
 		t.Fatal("runServe without a reachable database returned no error")
 	}

@@ -21,7 +21,7 @@ func newIndexServer(t *testing.T, ping, paymentsPing func(context.Context) error
 		Chaos:        chaos.NewMemoryStore(),
 		AdminToken:   "test-token",
 		Logger:       obs.NewLogger(io.Discard),
-		Tickets:      testRenderer(t),
+		Passes:       newFakePasses(),
 		Draw:         func() float64 { return 1 },
 		Ping:         ping,
 		PaymentsPing: paymentsPing,

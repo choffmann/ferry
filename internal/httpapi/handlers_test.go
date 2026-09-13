@@ -1,14 +1,15 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,28 +19,49 @@ import (
 	"github.com/choffmann/ferry/internal/httpmw"
 	"github.com/choffmann/ferry/internal/obs"
 	"github.com/choffmann/ferry/internal/store"
-	"github.com/choffmann/ferry/internal/ticket"
 )
+
+// fakePasses is the ticket directory as the handler sees it. A missing entry is
+// what a volume mounted into only one container looks like.
+type fakePasses struct {
+	dir   string
+	files map[string][]byte
+}
+
+func newFakePasses() *fakePasses {
+	return &fakePasses{dir: "/var/lib/ferry/tickets", files: map[string][]byte{}}
+}
+
+func (p *fakePasses) Dir() string { return p.dir }
+
+func (p *fakePasses) Open(id string) (io.ReadCloser, error) {
+	body, ok := p.files[id]
+	if !ok {
+		return nil, fmt.Errorf("open %s/%s.pdf: %w", p.dir, id, fs.ErrNotExist)
+	}
+	return io.NopCloser(bytes.NewReader(body)), nil
+}
 
 func newTestServer(t *testing.T) (http.Handler, *chaos.MemoryStore) {
 	t.Helper()
-	h, cs, _ := newTestServerWithStore(t)
+	h, cs, _, _ := newTestServerWithStore(t)
 	return h, cs
 }
 
-func newTestServerWithStore(t *testing.T) (http.Handler, *chaos.MemoryStore, *store.Fake) {
+func newTestServerWithStore(t *testing.T) (http.Handler, *chaos.MemoryStore, *store.Fake, *fakePasses) {
 	t.Helper()
 	cs := chaos.NewMemoryStore()
 	repo := store.NewFake(time.Now().UTC())
+	passes := newFakePasses()
 	h := NewRouter(Deps{
 		Repo:       repo,
 		Chaos:      cs,
 		AdminToken: "test-token",
 		Logger:     obs.NewLogger(io.Discard),
-		Tickets:    testRenderer(t),
+		Passes:     passes,
 		Draw:       func() float64 { return 1 },
 	})
-	return h, cs, repo
+	return h, cs, repo, passes
 }
 
 // settle takes the booking through the worker's step without running one, so
@@ -55,25 +77,6 @@ func settle(t *testing.T, repo *store.Fake, id string) {
 	if err != nil {
 		t.Fatalf("Settle: %v", err)
 	}
-}
-
-// The router gets its own minimal template so that these tests cover the route
-// and not the wording of the shipped boarding pass.
-func testRenderer(t *testing.T) *ticket.Renderer {
-	t.Helper()
-	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "tickets"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	body := "ticket {{.Booking.ID}} {{.Connection.From.Name}}->{{.Connection.To.Name}}\n"
-	if err := os.WriteFile(filepath.Join(dir, "tickets", "ticket.txt.tmpl"), []byte(body), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	r, err := ticket.Load(dir)
-	if err != nil {
-		t.Fatalf("ticket.Load: %v", err)
-	}
-	return r
 }
 
 func openDepartureID(t *testing.T, h http.Handler) string {
@@ -297,12 +300,49 @@ func TestReadyzFollowsTheSwitch(t *testing.T) {
 	}
 }
 
-func TestTicketIsServedAsPlainText(t *testing.T) {
-	h, _, repo := newTestServerWithStore(t)
-	departureID := openDepartureID(t, h)
+func TestTicketIsServedAsAPDF(t *testing.T) {
+	h, _, repo, passes := newTestServerWithStore(t)
+	b := bookedAndSettled(t, h, repo)
+	passes.files[b.ID] = []byte("%PDF-1.4\nboarding pass\n")
 
+	rec := do(t, h, http.MethodGet, "/bookings/"+b.ID+"/ticket", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+	if ct := rec.Header().Get("Content-Type"); ct != "application/pdf" {
+		t.Errorf("Content-Type = %q, want application/pdf", ct)
+	}
+	if got := rec.Body.String(); got != "%PDF-1.4\nboarding pass\n" {
+		t.Errorf("body = %q", got)
+	}
+}
+
+// A confirmed booking always has a pass on the filesystem the worker wrote to.
+// A missing one means the API is looking at a different directory, which is
+// what a volume mounted into only one container does.
+func TestTicketReportsAMissingPassAsAServerFault(t *testing.T) {
+	h, _, repo, _ := newTestServerWithStore(t)
+	b := bookedAndSettled(t, h, repo)
+
+	rec := do(t, h, http.MethodGet, "/bookings/"+b.ID+"/ticket", "")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500, body %s", rec.Code, rec.Body)
+	}
+	var body httpmw.ErrorBody
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("body is not the JSON error format: %s", rec.Body)
+	}
+	if !strings.Contains(body.Error, "TICKETS_DIR") {
+		t.Errorf("the message does not point at the ticket directory: %q", body.Error)
+	}
+}
+
+// settle leaves the booking the way the worker would, which is what both
+// ticket cases start from.
+func bookedAndSettled(t *testing.T, h http.Handler, repo *store.Fake) domain.Booking {
+	t.Helper()
 	rec := do(t, h, http.MethodPost, "/bookings",
-		`{"departure_id":"`+departureID+`","passengers":2}`)
+		`{"departure_id":"`+openDepartureID(t, h)+`","passengers":2}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("booking status = %d, body %s", rec.Code, rec.Body)
 	}
@@ -311,18 +351,7 @@ func TestTicketIsServedAsPlainText(t *testing.T) {
 		t.Fatalf("booking: %v", err)
 	}
 	settle(t, repo, b.ID)
-
-	rec = do(t, h, http.MethodGet, "/bookings/"+b.ID+"/ticket", "")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
-	}
-	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/plain") {
-		t.Errorf("Content-Type = %q, want text/plain", ct)
-	}
-	want := "ticket " + b.ID + " Flensburg->Sønderborg\n"
-	if got := rec.Body.String(); got != want {
-		t.Errorf("body = %q, want %q", got, want)
-	}
+	return b
 }
 
 func TestTicketOfAPendingBookingIsRefused(t *testing.T) {
@@ -378,7 +407,7 @@ func TestReadyzFailsWhenTheDatabaseDoesNot(t *testing.T) {
 		Chaos:      cs,
 		AdminToken: "test-token",
 		Logger:     obs.NewLogger(io.Discard),
-		Tickets:    testRenderer(t),
+		Passes:     newFakePasses(),
 		Draw:       func() float64 { return 1 },
 		Ping:       func(context.Context) error { return errors.New("connection refused") },
 	})

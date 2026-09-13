@@ -1,11 +1,12 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"net/http"
 	"time"
 
@@ -13,7 +14,6 @@ import (
 	"github.com/choffmann/ferry/internal/domain"
 	"github.com/choffmann/ferry/internal/obs"
 	"github.com/choffmann/ferry/internal/store"
-	"github.com/choffmann/ferry/internal/ticket"
 )
 
 func (d Deps) listConnections(w http.ResponseWriter, r *http.Request) {
@@ -109,47 +109,25 @@ func (d Deps) bookingTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	dep, err := d.Repo.Departure(r.Context(), b.DepartureID)
-	if err != nil {
-		writeError(w, r, http.StatusInternalServerError, "departure of the booking could not be read")
+	pass, err := d.Passes.Open(b.ID)
+	if errors.Is(err, fs.ErrNotExist) {
+		obs.LoggerFrom(r.Context()).Error(
+			"the boarding pass of a confirmed booking is missing",
+			"booking_id", b.ID, "tickets_dir", d.Passes.Dir())
+		writeError(w, r, http.StatusInternalServerError,
+			"boarding pass is missing from the directory in TICKETS_DIR")
 		return
 	}
-	conn, err := d.connection(r.Context(), dep.ConnectionID)
 	if err != nil {
-		writeError(w, r, http.StatusInternalServerError, "connection of the booking could not be read")
+		writeError(w, r, http.StatusInternalServerError, "boarding pass could not be read")
 		return
 	}
+	defer pass.Close()
 
-	// Rendered into a buffer first, so a template that blows up halfway answers
-	// 500 instead of a half written boarding pass with status 200.
-	var out bytes.Buffer
-	err = d.Tickets.Render(&out, ticket.Ticket{
-		Booking:    b,
-		Departure:  dep,
-		Connection: conn,
-		IssuedAt:   time.Now().In(dep.DepartsAt.Location()),
-	})
-	if err != nil {
-		writeError(w, r, http.StatusInternalServerError, "ticket could not be rendered")
-		return
-	}
-
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Type", "application/pdf")
+	w.Header().Set("Content-Disposition", fmt.Sprintf("inline; filename=%q", b.ID+".pdf"))
 	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(out.Bytes())
-}
-
-func (d Deps) connection(ctx context.Context, id string) (domain.Connection, error) {
-	cs, err := d.Repo.Connections(ctx)
-	if err != nil {
-		return domain.Connection{}, err
-	}
-	for _, c := range cs {
-		if c.ID == id {
-			return c, nil
-		}
-	}
-	return domain.Connection{}, fmt.Errorf("%w: connection %s", store.ErrNotFound, id)
+	_, _ = io.Copy(w, pass)
 }
 
 func (d Deps) healthz(w http.ResponseWriter, r *http.Request) {

@@ -18,9 +18,6 @@ type Config struct {
 	// AdminToken has no default any more. A process that comes up with a known
 	// password is worse than one that refuses to come up at all.
 	AdminToken string
-	// AssetsDir is on its way out, task 6 removes it together with its last
-	// reader in cmd/ferry/serve.go.
-	AssetsDir string
 	// TicketsDir holds the boarding passes the worker writes. The API only
 	// reads from it, both have to see the same directory.
 	TicketsDir  string
@@ -80,16 +77,12 @@ func Load(getenv func(string) string) (Config, error) {
 	c := Config{
 		Port:        p,
 		AdminToken:  token,
-		AssetsDir:   DefaultAssetsDir,
 		TicketsDir:  DefaultTicketsDir,
 		DatabaseURL: url,
 		PaymentsURL: getenv("PAYMENTS_URL"),
 		sources:     map[string]Source{},
 	}
 
-	if raw := getenv("ASSETS_DIR"); raw != "" {
-		c.AssetsDir = raw
-	}
 	if raw := getenv("TICKETS_DIR"); raw != "" {
 		c.TicketsDir = raw
 	}

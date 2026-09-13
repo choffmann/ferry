@@ -20,16 +20,13 @@ func required(extra map[string]string) map[string]string {
 	return m
 }
 
-func TestLoadFallsBackForPortAndAssets(t *testing.T) {
+func TestLoadFallsBackForThePort(t *testing.T) {
 	c, err := Load(env(required(nil)))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
 	if c.Port != DefaultPort {
 		t.Errorf("Port = %d, want %d", c.Port, DefaultPort)
-	}
-	if c.AssetsDir != DefaultAssetsDir {
-		t.Errorf("AssetsDir = %q, want %q", c.AssetsDir, DefaultAssetsDir)
 	}
 	if c.PaymentsURL != "" {
 		t.Errorf("PaymentsURL = %q, want empty", c.PaymentsURL)
@@ -39,7 +36,6 @@ func TestLoadFallsBackForPortAndAssets(t *testing.T) {
 func TestLoadReadsTheEnvironment(t *testing.T) {
 	c, err := Load(env(required(map[string]string{
 		"PORT":         "3000",
-		"ASSETS_DIR":   "/srv/ferry/assets",
 		"PAYMENTS_URL": "http://payments:8081",
 	})))
 	if err != nil {
@@ -53,9 +49,6 @@ func TestLoadReadsTheEnvironment(t *testing.T) {
 	}
 	if c.DatabaseURL != "postgres://ferry@localhost/ferry" {
 		t.Errorf("DatabaseURL = %q", c.DatabaseURL)
-	}
-	if c.AssetsDir != "/srv/ferry/assets" {
-		t.Errorf("AssetsDir = %q, want /srv/ferry/assets", c.AssetsDir)
 	}
 	if c.PaymentsURL != "http://payments:8081" {
 		t.Errorf("PaymentsURL = %q, want http://payments:8081", c.PaymentsURL)
@@ -87,11 +80,11 @@ func TestLoadRejectsAnUnusablePort(t *testing.T) {
 }
 
 func TestLoadTreatsAnEmptyValueAsUnset(t *testing.T) {
-	c, err := Load(env(required(map[string]string{"PORT": "", "ASSETS_DIR": ""})))
+	c, err := Load(env(required(map[string]string{"PORT": "", "TICKETS_DIR": ""})))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if c.Port != DefaultPort || c.AssetsDir != DefaultAssetsDir {
+	if c.Port != DefaultPort || c.TicketsDir != DefaultTicketsDir {
 		t.Errorf("empty values did not fall back to the defaults: %+v", c)
 	}
 }

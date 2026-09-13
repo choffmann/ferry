@@ -2,13 +2,13 @@ package httpapi
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net/http"
 
 	"github.com/choffmann/ferry/internal/chaos"
 	"github.com/choffmann/ferry/internal/httpmw"
 	"github.com/choffmann/ferry/internal/store"
-	"github.com/choffmann/ferry/internal/ticket"
 )
 
 type Deps struct {
@@ -16,7 +16,9 @@ type Deps struct {
 	Chaos      chaos.Store
 	AdminToken string
 	Logger     *slog.Logger
-	Tickets    *ticket.Renderer
+	// Passes hands out the boarding passes the worker has written. The API only
+	// reads them; nothing here renders one.
+	Passes PassReader
 	// Draw supplies the random number for the error-rate switch. Tests pin it.
 	Draw func() float64
 	// Ping reports whether the database answers. A nil Ping means readiness
@@ -25,6 +27,12 @@ type Deps struct {
 	// PaymentsPing is shown on the start page only. Readiness deliberately
 	// ignores it, so a dead payment service never takes the API out of rotation.
 	PaymentsPing func(context.Context) error
+}
+
+type PassReader interface {
+	Open(bookingID string) (io.ReadCloser, error)
+	// Dir is what the log line names when a pass is missing.
+	Dir() string
 }
 
 // NewRouter is the single place where routes are registered, so it must not be

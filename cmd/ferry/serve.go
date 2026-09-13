@@ -51,7 +51,7 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 		return err
 	}
 
-	tickets, err := ticket.Load(cfg.AssetsDir)
+	passes, err := ticket.NewStore(cfg.TicketsDir)
 	if err != nil {
 		return err
 	}
@@ -71,7 +71,7 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 		Chaos:      chaosStore,
 		AdminToken: cfg.AdminToken,
 		Logger:     logger,
-		Tickets:    tickets,
+		Passes:     passes,
 		Ping:       pool.Ping,
 	}
 	if cfg.PaymentsURL != "" {
@@ -90,7 +90,8 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 
 	srv := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second}
 	logger.Info("ferry is starting",
-		"addr", ln.Addr().String(), "version", info.Version, "commit", info.Commit)
+		"addr", ln.Addr().String(), "version", info.Version, "commit", info.Commit,
+		"tickets_dir", passes.Dir())
 
 	serveErr := make(chan error, 1)
 	go func() {

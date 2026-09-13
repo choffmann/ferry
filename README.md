@@ -48,6 +48,7 @@ go build -o payments ./cmd/payments
 
 export DATABASE_URL='postgres://ferry:ferry@localhost:5432/ferry?sslmode=disable'
 export ADMIN_TOKEN='local-dev'
+export TICKETS_DIR='./tickets'
 
 ./ferry migrate   # spielt das Schema ein
 ./ferry seed      # schreibt Verbindungen und Fahrplan
@@ -83,7 +84,8 @@ Umgebung.
 | `ADMIN_TOKEN` | keine, Pflicht für `serve` | Bearer-Token der Chaos-Schnittstelle |
 | `PAYMENTS_URL` | keine, Pflicht für `worker`, optional für `serve` | Adresse des Zahlungsdienstes |
 | `PORT` | `8080` | Port, auf dem `ferry serve` oder `payments` lauscht |
-| `ASSETS_DIR` | `./assets` | Verzeichnis mit den Vorlagen |
+| `ASSETS_DIR` | `./assets` | Verzeichnis mit den Vorlagen, gelesen vom Worker |
+| `TICKETS_DIR` | `./tickets` | Verzeichnis der Bordausweise, gemeinsam genutzt von `serve` und `worker` |
 
 `payments` liest von diesen Variablen nur `PORT`.
 
@@ -109,13 +111,21 @@ Beim Start löst `ferry serve` die Zeitzone `Europe/Berlin` auf, in der der Fahr
 steht. Fehlt der Laufzeitumgebung die Zeitzonendatenbank, bricht der Start mit einer
 Meldung ab.
 
-Ebenfalls beim Start liest die Anwendung die Vorlagen aus `assets/`. Das Verzeichnis
-gehört damit zum Lieferumfang: wo nur das Binary liegt, startet der Prozess nicht.
-`ASSETS_DIR` zeigt auf einen anderen Pfad.
+Beim Start liest der Worker die Vorlagen aus `assets/`. Er ist der Prozess, der
+einen Bordausweis rendert, deshalb startet er ohne die Vorlagen nicht. Das
+Verzeichnis gehört damit zum Lieferumfang: wo nur das Binary liegt, startet der
+Worker nicht. `ASSETS_DIR` zeigt auf einen anderen Pfad. Seit v0.5.0 liest
+`ferry serve` die Vorlagen nicht mehr.
+
+`ferry serve` und `ferry worker` teilen sich außerdem das Verzeichnis
+`TICKETS_DIR`. Der Worker schreibt dort die Bordausweise hinein, die API liest
+sie aus. Sehen beide Prozesse nicht dasselbe Verzeichnis, findet die API die
+vom Worker geschriebenen Bordausweise nicht. Das Verzeichnis und was darin
+liegt, beschreibt `docs/tickets.md`.
 
 Die API ist in `docs/api.md` beschrieben, die Chaos-Schnittstelle in
 `docs/chaos.md`, Schema und Migrationen in `docs/database.md`, der Zahlungsdienst
-in `docs/payments.md`.
+in `docs/payments.md`, die Bordausweise in `docs/tickets.md`.
 
 ## Referenzlösungen
 

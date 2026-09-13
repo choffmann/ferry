@@ -143,16 +143,19 @@ erst mit der Entscheidung des Workers hinzu und fehlen vorher:
 
 ## `GET /bookings/{id}/ticket`
 
-Liefert den Bordausweis der Buchung als `text/plain`, oder `404`.
+Liefert den Bordausweis der Buchung als `application/pdf`. Die Datei kommt aus
+der Ablage in `TICKETS_DIR`, nicht aus einer Vorlage; wie sie dorthin gelangt,
+beschreibt `docs/tickets.md`.
 
-Einen Bordausweis gibt es nur für eine bestätigte Buchung. Steht die Buchung auf
-`pending` oder `failed`, antwortet der Endpunkt mit `409` und
-`boarding pass is available only for a confirmed booking`. Bei `pending` lohnt
-sich ein zweiter Versuch, sobald der Worker die Buchung abgerechnet hat.
+| Status | Bedeutung |
+|---|---|
+| `200` | der Bordausweis als PDF |
+| `404` | die Buchung gibt es nicht |
+| `409` | die Buchung steht auf `pending` oder `failed` (`boarding pass is available only for a confirmed booking`) |
+| `500` | die Buchung ist `confirmed`, die Datei fehlt aber in der Ablage, siehe `docs/tickets.md` |
 
-Der Text entsteht aus einer Vorlage im Asset-Verzeichnis, die die Anwendung beim
-Start liest. Sie liegt unter `assets/tickets/`, `ASSETS_DIR` zeigt auf ein anderes
-Verzeichnis. Fehlt die Vorlage, startet der Prozess nicht.
+Bei `pending` lohnt sich ein zweiter Versuch, sobald der Worker die Buchung
+abgerechnet hat.
 
 ## Betriebsendpunkte
 
@@ -183,3 +186,35 @@ ruft dort `/healthz` auf. Ist sie nicht gesetzt, steht in der Zeile `not
 configured`. Die Seite antwortet immer mit `200`, ein nicht erreichbarer Dienst
 erscheint als `unreachable`, der genaue Fehler steht im Log. `/readyz` bleibt
 davon unberührt und prüft den Zahlungsdienst nicht.
+
+## `GET /admin/config`
+
+Liegt hinter demselben Bearer-Token wie die Chaos-Schnittstelle:
+`Authorization: Bearer <ADMIN_TOKEN>`, sonst `401`.
+
+Die Antwort nennt die Version des Prozesses und, für jede Variable, den Wert,
+mit dem er tatsächlich läuft, sowie die Quelle dieses Werts.
+
+```json
+{
+  "version": { "version": "v0.5.0", "commit": "1a2b3c4", "build_time": "2026-10-09T08:00:00Z" },
+  "config": {
+    "port": { "value": 8080, "source": "default" },
+    "tickets_dir": { "value": "/var/lib/ferry/tickets", "source": "env" },
+    "database_url": { "value": "postgres://ferry:***@db:5432/ferry?sslmode=disable", "source": "env" },
+    "admin_token": { "value": "set", "source": "env" }
+  }
+}
+```
+
+`source` steht auf `env`, wenn die Umgebung die Variable gesetzt hat, sonst auf
+`default`.
+
+Zwei Werte sind gekürzt, damit der Endpunkt selbst kein Geheimnis preisgibt:
+`admin_token` erscheint nur als `set` oder `not set`, nie als der Token selbst.
+Die Datenbankadresse erscheint ohne ihr Passwort.
+
+Der Endpunkt beschreibt nur die Konfiguration dieses Prozesses. `PAYMENTS_URL`
+liest allein der Worker, der keinen HTTP-Server hat und folglich auch kein
+`/admin/config` anbietet. Deshalb taucht die Variable in dieser Antwort nicht
+auf.

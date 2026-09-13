@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -380,6 +381,86 @@ func TestRunFinishesTheTickItStarted(t *testing.T) {
 	}
 	if _, ok := passes.get(b.ID); !ok {
 		t.Error("the tick did not write the boarding pass before it stopped")
+	}
+}
+
+// countingQueue counts Claim calls so a test can tell whether the worker
+// started a fresh tick, regardless of what that tick then found to do.
+type countingQueue struct {
+	store.Queue
+	mu     sync.Mutex
+	claims int
+}
+
+func (c *countingQueue) Claim(ctx context.Context, limit int) ([]domain.Booking, error) {
+	c.mu.Lock()
+	c.claims++
+	c.mu.Unlock()
+	return c.Queue.Claim(ctx, limit)
+}
+
+func (c *countingQueue) count() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.claims
+}
+
+// select chooses among ready cases at random, so this race only shows up when
+// the ticker has already fired again while the cancelled tick was still
+// running. The loop repeats the scenario since a single attempt would only
+// catch the bug about half the time.
+func TestRunDoesNotClaimAgainAfterCancellation(t *testing.T) {
+	for i := 0; i < 5; i++ {
+		t.Run(fmt.Sprintf("attempt-%d", i), func(t *testing.T) {
+			started := make(chan struct{})
+			release := make(chan struct{})
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				select {
+				case <-started:
+				default:
+					close(started)
+				}
+				<-release
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"status":"approved","reference":"pay-test"}`))
+			}))
+			defer srv.Close()
+
+			f, _ := bookedFake(t, 2)
+			queue := &countingQueue{Queue: f}
+			w := worker.New(queue, payments.NewClient(srv.URL, 2*time.Second), newPasses(),
+				obs.NewLogger(&bytes.Buffer{}))
+
+			ctx, cancel := context.WithCancel(context.Background())
+			done := make(chan error, 1)
+			go func() { done <- w.Run(ctx) }()
+
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the worker never asked the payment service")
+			}
+
+			cancel()
+			// Longer than the one second tick interval, so the ticker has already
+			// fired again by the time the blocked tick below finishes and the loop
+			// re-evaluates its select.
+			time.Sleep(1300 * time.Millisecond)
+			close(release)
+
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatalf("Run: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("Run did not return after the context was cancelled")
+			}
+
+			if n := queue.count(); n != 1 {
+				t.Fatalf("Claim was called %d times, want 1: the worker started a fresh tick after the signal", n)
+			}
+		})
 	}
 }
 

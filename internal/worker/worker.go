@@ -62,6 +62,11 @@ func (w *Worker) Run(ctx context.Context) error {
 			_, err := w.Tick(tickCtx)
 			expired := tickCtx.Err() != nil
 			cancel()
+			// select picks a ready case at random; ctx.Done() can be ready here too,
+			// so this must return before starting another tick.
+			if ctx.Err() != nil {
+				return nil
+			}
 			if err != nil && !expired {
 				w.logger.Error("settling the open bookings failed", "error", err)
 			}

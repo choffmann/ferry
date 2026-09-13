@@ -138,6 +138,13 @@ func (d Deps) healthz(w http.ResponseWriter, r *http.Request) {
 const readinessTimeout = 2 * time.Second
 
 func (d Deps) readyz(w http.ResponseWriter, r *http.Request) {
+	// A load balancer needs the pod out of rotation before the server stops
+	// accepting, otherwise the requests it is still sending run into a closed
+	// door.
+	if d.ShuttingDown != nil && d.ShuttingDown() {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "shutting down"})
+		return
+	}
 	s, err := d.Chaos.Get(r.Context())
 	if err != nil || !chaos.Ready(s) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not ready"})

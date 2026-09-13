@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sync/atomic"
 	"time"
 
 	"github.com/choffmann/ferry/internal/chaos"
@@ -24,6 +25,14 @@ const (
 	leakInterval        = 6 * time.Second
 	paymentsPingTimeout = 2 * time.Second
 )
+
+// drainDelay covers the time a load balancer needs to take this instance out of
+// rotation after the signal. It is a variable so the tests do not have to wait
+// it out. Together with shutdownTimeout it stays under the ten seconds after
+// which docker stop turns to SIGKILL.
+var drainDelay = 3 * time.Second
+
+const shutdownTimeout = 5 * time.Second
 
 func runServe(ctx context.Context, args []string, getenv func(string) string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
@@ -66,14 +75,17 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 	leaker := chaos.NewLeaker(chaosStore, leakInterval)
 	go leaker.Run(ctx)
 
+	var stopping atomic.Bool
+
 	deps := httpapi.Deps{
-		Repo:       store.NewPostgresStore(pool, zone),
-		Chaos:      chaosStore,
-		AdminToken: cfg.AdminToken,
-		Logger:     logger,
-		Passes:     passes,
-		Ping:       pool.Ping,
-		Config:     cfg.Effective(),
+		Repo:         store.NewPostgresStore(pool, zone),
+		Chaos:        chaosStore,
+		AdminToken:   cfg.AdminToken,
+		Logger:       logger,
+		Passes:       passes,
+		Ping:         pool.Ping,
+		Config:       cfg.Effective(),
+		ShuttingDown: stopping.Load,
 	}
 	if cfg.PaymentsURL != "" {
 		deps.PaymentsPing = payments.NewClient(cfg.PaymentsURL, paymentsPingTimeout).Ping
@@ -107,9 +119,14 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 	case err := <-serveErr:
 		return err
 	case <-ctx.Done():
-		// Must clear net/http's own 5s window before a freshly-dialed idle
-		// connection counts as closeable, or Shutdown can stall the full grace period.
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		stopping.Store(true)
+		logger.Info("ferry is draining, readiness is now failing", "for", drainDelay.String())
+		time.Sleep(drainDelay)
+
+		// The drain has already spent part of net/http's own five second window
+		// for a freshly dialed idle connection, so Shutdown does not have to
+		// wait it out on its own.
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
 		logger.Info("ferry is stopping")
 		return srv.Shutdown(shutdownCtx)

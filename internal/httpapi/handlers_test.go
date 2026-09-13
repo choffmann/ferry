@@ -439,3 +439,48 @@ func TestReadyzFailsWhenTheDatabaseDoesNot(t *testing.T) {
 		t.Errorf("healthz = %d, the process is alive either way", rec.Code)
 	}
 }
+
+func TestReadyzIsRedWhileTheProcessIsStopping(t *testing.T) {
+	stopping := false
+	h := NewRouter(Deps{
+		Repo:         store.NewFake(time.Now().UTC()),
+		Chaos:        chaos.NewMemoryStore(),
+		AdminToken:   "test-token",
+		Logger:       obs.NewLogger(io.Discard),
+		Passes:       newFakePasses(),
+		Config:       testConfig(t),
+		ShuttingDown: func() bool { return stopping },
+	})
+
+	if rec := do(t, h, http.MethodGet, "/readyz", ""); rec.Code != http.StatusOK {
+		t.Fatalf("readyz = %d before the signal, want 200", rec.Code)
+	}
+
+	stopping = true
+
+	rec := do(t, h, http.MethodGet, "/readyz", "")
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("readyz = %d while stopping, want 503", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), "shutting down") {
+		t.Errorf("readyz body = %s", rec.Body)
+	}
+}
+
+// A failing liveness probe would have the kubelet restart the container in the
+// middle of its shutdown, which is the opposite of what the drain is for.
+func TestHealthzStaysGreenWhileTheProcessIsStopping(t *testing.T) {
+	h := NewRouter(Deps{
+		Repo:         store.NewFake(time.Now().UTC()),
+		Chaos:        chaos.NewMemoryStore(),
+		AdminToken:   "test-token",
+		Logger:       obs.NewLogger(io.Discard),
+		Passes:       newFakePasses(),
+		Config:       testConfig(t),
+		ShuttingDown: func() bool { return true },
+	})
+
+	if rec := do(t, h, http.MethodGet, "/healthz", ""); rec.Code != http.StatusOK {
+		t.Errorf("healthz = %d while stopping, want 200", rec.Code)
+	}
+}

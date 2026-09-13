@@ -31,6 +31,9 @@ type Deps struct {
 	// Config is what GET /admin/config answers with. config.Load builds it, so
 	// the endpoint reports what the process actually runs on.
 	Config map[string]config.Value
+	// ShuttingDown reports whether the process has been asked to stop. A nil
+	// value means it has not been.
+	ShuttingDown func() bool
 }
 
 type PassReader interface {

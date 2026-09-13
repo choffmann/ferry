@@ -103,6 +103,54 @@ func TestRunServeAnswersAndShutsDown(t *testing.T) {
 	}
 }
 
+// The order is what matters in a rolling update: readiness goes red first, the
+// server keeps answering, and only then does it stop.
+func TestRunServeFailsReadinessBeforeItStops(t *testing.T) {
+	old := drainDelay
+	drainDelay = 300 * time.Millisecond
+	t.Cleanup(func() { drainDelay = old })
+
+	e := env(map[string]string{
+		"DATABASE_URL": readyDatabase(t),
+		"TICKETS_DIR":  t.TempDir(),
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+
+	done := make(chan error, 1)
+	go func() {
+		done <- runServe(ctx, []string{"-addr", "127.0.0.1:18085"}, e, io.Discard)
+	}()
+	waitForHealth(t, "http://127.0.0.1:18085/healthz")
+
+	cancel()
+
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	deadline := time.Now().Add(2 * time.Second)
+	sawNotReady := false
+	for time.Now().Before(deadline) && !sawNotReady {
+		resp, err := client.Get("http://127.0.0.1:18085/readyz")
+		if err != nil {
+			break
+		}
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusServiceUnavailable {
+			sawNotReady = true
+		}
+	}
+	if !sawNotReady {
+		t.Error("readyz never answered 503 between the signal and the shutdown")
+	}
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runServe: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("runServe did not return after the context was cancelled")
+	}
+}
+
 func TestRunServeStopsWhenARequiredVariableIsMissing(t *testing.T) {
 	for _, name := range []string{"ADMIN_TOKEN", "DATABASE_URL"} {
 		err := runServe(context.Background(), nil,

@@ -166,10 +166,14 @@ abgerechnet hat.
 | `GET /readyz` | `200` wenn bereit, sonst `503` |
 | `GET /version` | Version, Git-SHA und Build-Zeit |
 
-`/readyz` prüft zweierlei: den Bereitschaftsschalter der Chaos-Schnittstelle und
-die Verbindung zur Datenbank. Antwortet die Datenbank nicht, steht im Feld
-`status` der Wert `database unreachable`. `/healthz` bleibt davon unberührt, es
-sagt nur, dass der Prozess lebt.
+`/readyz` prüft dreierlei, in dieser Reihenfolge: zuerst, ob der Prozess auf
+`SIGTERM` bereits mit dem Herunterfahren begonnen hat, dann den
+Bereitschaftsschalter der Chaos-Schnittstelle, dann die Verbindung zur
+Datenbank. Läuft das Herunterfahren bereits, steht im Feld `status` der Wert
+`shutting down`, unabhängig vom Zustand der beiden anderen Prüfungen.
+Antwortet die Datenbank nicht, steht im Feld `status` der Wert `database
+unreachable`. `/healthz` bleibt von allen dreien unberührt, es sagt nur, dass
+der Prozess lebt.
 
 ```json
 { "version": "v0.2.0", "commit": "1a2b3c4", "build_time": "2026-10-09T08:00:00Z" }

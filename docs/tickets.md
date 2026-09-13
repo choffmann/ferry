@@ -12,9 +12,15 @@ etwa weil das Verzeichnis nicht beschreibbar ist, bleibt die Buchung auf
 `pending` stehen. Der Anspruch geht zurück in die Warteschlange. Der nächste
 Takt greift die Buchung erneut auf und rechnet sie ein zweites Mal ab.
 
+Der Worker legt `TICKETS_DIR` beim Start selbst an, falls es noch nicht
+existiert. Gelingt ihm das nicht, startet er nicht. In einem Image, das nicht
+als root läuft, muss der Pfad deshalb auf ein beschreibbares Mount zeigen.
+Seinen Ticket-Ordner nennt der Worker in seiner Startzeile im Log.
+
 Gelesen wird die Datei allein von `ferry serve`, über den Endpunkt
 `GET /bookings/{id}/ticket`. Der Server rendert selbst nichts, er liefert nur
-aus, was der Worker zuvor geschrieben hat.
+aus, was der Worker zuvor geschrieben hat. Er legt das Verzeichnis nicht an
+und startet unabhängig davon, ob es existiert oder beschreibbar ist.
 
 ## Wenn beide Prozesse nicht dasselbe Verzeichnis sehen
 

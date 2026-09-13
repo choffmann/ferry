@@ -81,7 +81,7 @@ Umgebung.
 | Variable | Vorgabe | Bedeutung |
 |---|---|---|
 | `DATABASE_URL` | keine, Pflicht für `serve`, `worker`, `migrate` und `seed` | Verbindungszeichenkette zur Datenbank |
-| `ADMIN_TOKEN` | keine, Pflicht für `serve` | Bearer-Token der Chaos-Schnittstelle |
+| `ADMIN_TOKEN` | keine, Pflicht für `serve` | Bearer-Token der Chaos-Schnittstelle und von `GET /admin/config` |
 | `PAYMENTS_URL` | keine, Pflicht für `worker`, optional für `serve` | Adresse des Zahlungsdienstes |
 | `PORT` | `8080` | Port, auf dem `ferry serve` oder `payments` lauscht |
 | `ASSETS_DIR` | `./assets` | Verzeichnis mit den Vorlagen, gelesen vom Worker |
@@ -120,8 +120,12 @@ Worker nicht. `ASSETS_DIR` zeigt auf einen anderen Pfad. Seit v0.5.0 liest
 `ferry serve` und `ferry worker` teilen sich außerdem das Verzeichnis
 `TICKETS_DIR`. Der Worker schreibt dort die Bordausweise hinein, die API liest
 sie aus. Sehen beide Prozesse nicht dasselbe Verzeichnis, findet die API die
-vom Worker geschriebenen Bordausweise nicht. Das Verzeichnis und was darin
-liegt, beschreibt `docs/tickets.md`.
+vom Worker geschriebenen Bordausweise nicht. Der Worker legt `TICKETS_DIR` beim
+Start selbst an und startet nicht, wenn er das nicht kann; in einem Image, das
+nicht als root läuft, muss der Pfad deshalb auf ein beschreibbares Mount
+zeigen. `ferry serve` liest nur aus diesem Verzeichnis und startet unabhängig
+davon, ob es angelegt werden kann. Das Verzeichnis und was darin liegt,
+beschreibt `docs/tickets.md`.
 
 Die API ist in `docs/api.md` beschrieben, die Chaos-Schnittstelle in
 `docs/chaos.md`, Schema und Migrationen in `docs/database.md`, der Zahlungsdienst

@@ -383,8 +383,9 @@ func TestRunFinishesTheTickItStarted(t *testing.T) {
 	}
 }
 
-// The deadline is what keeps "runs to its end" bounded. Without it a payment
-// service that never answers would hang Run for good.
+// The deadline is what keeps "runs to its end" bounded. The payment client here
+// gets a timeout far longer than the tick's, so the tick deadline is the only
+// thing that can end a call that never answers.
 func TestRunGivesUpOnATickThatNeverAnswers(t *testing.T) {
 	defer worker.SetTickDeadline(300 * time.Millisecond)()
 
@@ -396,7 +397,8 @@ func TestRunGivesUpOnATickThatNeverAnswers(t *testing.T) {
 	defer close(blocked)
 
 	f, b := bookedFake(t, 2)
-	w := newWorkerWithPasses(f, srv.URL, newPasses())
+	w := worker.New(f, payments.NewClient(srv.URL, 5*time.Second), newPasses(),
+		obs.NewLogger(&bytes.Buffer{}))
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -405,14 +407,18 @@ func TestRunGivesUpOnATickThatNeverAnswers(t *testing.T) {
 	// Long enough for a tick to start and run out of time.
 	time.Sleep(1500 * time.Millisecond)
 	cancel()
+	signalled := time.Now()
 
 	select {
 	case err := <-done:
 		if err != nil {
 			t.Fatalf("Run: %v", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(3 * time.Second):
 		t.Fatal("Run did not return, the tick deadline did not bound it")
+	}
+	if took := time.Since(signalled); took > time.Second {
+		t.Errorf("Run took %s after the signal; the client timeout is bounding the tick, not its deadline", took)
 	}
 
 	got, err := f.Booking(context.Background(), b.ID)

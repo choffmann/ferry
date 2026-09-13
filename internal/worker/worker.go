@@ -115,9 +115,8 @@ func (w *Worker) settle(ctx context.Context, b domain.Booking) bool {
 	switch res.Status {
 	case payments.Approved:
 		// The pass is written before the status, so a confirmed booking always
-		// has one. A directory that cannot be written is a fault of the
-		// deployment, not a statement about the payment, so the booking goes
-		// back into the queue.
+		// has one. A directory that cannot be written is a deployment fault, not
+		// a statement about the payment, so the booking goes back into the queue.
 		confirmed := b
 		confirmed.Status = domain.StatusConfirmed
 		confirmed.PaymentRef = res.Reference

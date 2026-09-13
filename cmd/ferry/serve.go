@@ -26,10 +26,9 @@ const (
 	paymentsPingTimeout = 2 * time.Second
 )
 
-// drainDelay covers the time a load balancer needs to take this instance out of
-// rotation after the signal. It is a variable so the tests do not have to wait
-// it out. Together with shutdownTimeout it stays under the ten seconds after
-// which docker stop turns to SIGKILL.
+// drainDelay covers the time a load balancer needs to take this instance out
+// of rotation after the signal. It is a variable so tests need not wait it
+// out; with shutdownTimeout it stays under the ten seconds before SIGKILL.
 var drainDelay = 3 * time.Second
 
 const shutdownTimeout = 5 * time.Second

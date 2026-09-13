@@ -179,10 +179,9 @@ func (c Config) source(name string) Source {
 	return SourceDefault
 }
 
-// RedactDSN keeps the parts that say which database is in use and drops the one
-// that authenticates against it. pgx also accepts a keyword/value DSN, where a
-// password sits somewhere this cannot find, so anything that is not a URL is
-// withheld as a whole.
+// RedactDSN keeps the parts that identify the database and drops the
+// password. pgx also accepts a keyword/value DSN, whose password this
+// cannot locate, so anything that is not a URL is withheld entirely.
 func RedactDSN(dsn string) string {
 	u, err := url.Parse(dsn)
 	if err != nil || u.Scheme == "" || u.Host == "" {

@@ -10,17 +10,36 @@ import (
 	"testing"
 )
 
-func TestNewStoreCreatesTheDirectory(t *testing.T) {
+func TestNewWritableStoreCreatesTheDirectory(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "tickets")
-	s, err := NewStore(dir)
+	s, err := NewWritableStore(dir)
 	if err != nil {
-		t.Fatalf("NewStore: %v", err)
+		t.Fatalf("NewWritableStore: %v", err)
 	}
 	if s.Dir() != dir {
 		t.Errorf("Dir() = %q, want %q", s.Dir(), dir)
 	}
 	if _, err := os.Stat(dir); err != nil {
 		t.Errorf("the directory was not created: %v", err)
+	}
+}
+
+// NewStore is the reader's constructor: the API has no business creating the
+// directory, and a missing one already turns Open into an fs.ErrNotExist.
+func TestNewStoreDoesNotCreateTheDirectory(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "tickets")
+	s := NewStore(dir)
+	if s.Dir() != dir {
+		t.Errorf("Dir() = %q, want %q", s.Dir(), dir)
+	}
+
+	_, err := s.Open("bk-000042")
+	if !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("Open of a missing pass in a missing directory returned %v, want a not-exist error", err)
+	}
+
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("NewStore created %s, want it to still be absent", dir)
 	}
 }
 
@@ -90,7 +109,7 @@ func TestWriteReportsADirectoryItCannotWriteTo(t *testing.T) {
 		t.Skip("root writes into a read-only directory regardless")
 	}
 	dir := filepath.Join(t.TempDir(), "tickets")
-	s, err := NewStore(dir)
+	s, err := NewWritableStore(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +129,7 @@ func TestWriteReportsADirectoryItCannotWriteTo(t *testing.T) {
 
 func newStore(t *testing.T) *Store {
 	t.Helper()
-	s, err := NewStore(filepath.Join(t.TempDir(), "tickets"))
+	s, err := NewWritableStore(filepath.Join(t.TempDir(), "tickets"))
 	if err != nil {
 		t.Fatal(err)
 	}

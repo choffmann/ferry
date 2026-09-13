@@ -59,10 +59,7 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 		return err
 	}
 
-	passes, err := ticket.NewStore(cfg.TicketsDir)
-	if err != nil {
-		return err
-	}
+	passes := ticket.NewStore(cfg.TicketsDir)
 
 	pool, err := store.Connect(ctx, cfg.DatabaseURL)
 	if err != nil {

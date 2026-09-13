@@ -41,7 +41,7 @@ func runWorker(ctx context.Context, args []string, getenv func(string) string, s
 	if err != nil {
 		return err
 	}
-	passes, err := ticket.NewStore(cfg.TicketsDir)
+	passes, err := ticket.NewWritableStore(cfg.TicketsDir)
 	if err != nil {
 		return err
 	}

@@ -100,7 +100,7 @@ func issuer(t *testing.T) (*ticket.Issuer, *ticket.Store, domain.Booking) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	passes, err := ticket.NewStore(filepath.Join(t.TempDir(), "tickets"))
+	passes, err := ticket.NewWritableStore(filepath.Join(t.TempDir(), "tickets"))
 	if err != nil {
 		t.Fatal(err)
 	}

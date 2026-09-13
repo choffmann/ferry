@@ -242,6 +242,41 @@ func waitForHealth(t *testing.T, url string) {
 // Waiting for the database is the job of the topology, so an unreachable one is
 // a startup error. The timeout catches the opposite outcome, a server that came
 // up regardless and would otherwise run until the test binary is killed.
+// The API only reads TICKETS_DIR, so a path it cannot create must not stop it
+// from starting; that is the whole point of Fix 1.
+func TestRunServeStartsWithATicketsDirItCannotCreate(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root creates directories under a read-only one regardless")
+	}
+	parent := t.TempDir()
+	if err := os.Chmod(parent, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
+
+	e := env(map[string]string{
+		"DATABASE_URL": readyDatabase(t),
+		"TICKETS_DIR":  filepath.Join(parent, "tickets"),
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+
+	done := make(chan error, 1)
+	go func() {
+		done <- runServe(ctx, []string{"-addr", "127.0.0.1:18086"}, e, io.Discard)
+	}()
+	waitForHealth(t, "http://127.0.0.1:18086/healthz")
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("runServe: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("runServe did not return after the context was cancelled")
+	}
+}
+
 func TestRunServeStopsWhenTheDatabaseIsUnreachable(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

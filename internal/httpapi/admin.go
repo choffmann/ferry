@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/choffmann/ferry/internal/chaos"
+	"github.com/choffmann/ferry/internal/obs"
 )
 
 func (d Deps) authorized(w http.ResponseWriter, r *http.Request) bool {
@@ -60,4 +61,14 @@ func (d Deps) deleteChaos(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, s)
+}
+
+func (d Deps) getConfig(w http.ResponseWriter, r *http.Request) {
+	if !d.authorized(w, r) {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"version": obs.Version(),
+		"config":  d.Config,
+	})
 }

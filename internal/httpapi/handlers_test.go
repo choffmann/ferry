@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/choffmann/ferry/internal/chaos"
+	"github.com/choffmann/ferry/internal/config"
 	"github.com/choffmann/ferry/internal/domain"
 	"github.com/choffmann/ferry/internal/httpmw"
 	"github.com/choffmann/ferry/internal/obs"
@@ -60,8 +61,27 @@ func newTestServerWithStore(t *testing.T) (http.Handler, *chaos.MemoryStore, *st
 		Logger:     obs.NewLogger(io.Discard),
 		Passes:     passes,
 		Draw:       func() float64 { return 1 },
+		Config:     testConfig(t),
 	})
 	return h, cs, repo, passes
+}
+
+// testConfig is what a process would report: the ticket directory out of the
+// environment, the port out of the default, and a password that must not come
+// back out through the endpoint.
+func testConfig(t *testing.T) map[string]config.Value {
+	t.Helper()
+	c, err := config.Load(func(k string) string {
+		return map[string]string{
+			"DATABASE_URL": "postgres://ferry:hunter2@db:5432/ferry?sslmode=disable",
+			"ADMIN_TOKEN":  "test-token",
+			"TICKETS_DIR":  "/var/lib/ferry/tickets",
+		}[k]
+	})
+	if err != nil {
+		t.Fatalf("config.Load: %v", err)
+	}
+	return c.Effective()
 }
 
 // settle takes the booking through the worker's step without running one, so

@@ -73,6 +73,7 @@ func runServe(ctx context.Context, args []string, getenv func(string) string, st
 		Logger:     logger,
 		Passes:     passes,
 		Ping:       pool.Ping,
+		Config:     cfg.Effective(),
 	}
 	if cfg.PaymentsURL != "" {
 		deps.PaymentsPing = payments.NewClient(cfg.PaymentsURL, paymentsPingTimeout).Ping

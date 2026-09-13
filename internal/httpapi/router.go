@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/choffmann/ferry/internal/chaos"
+	"github.com/choffmann/ferry/internal/config"
 	"github.com/choffmann/ferry/internal/httpmw"
 	"github.com/choffmann/ferry/internal/store"
 )
@@ -27,6 +28,9 @@ type Deps struct {
 	// PaymentsPing is shown on the start page only. Readiness deliberately
 	// ignores it, so a dead payment service never takes the API out of rotation.
 	PaymentsPing func(context.Context) error
+	// Config is what GET /admin/config answers with. config.Load builds it, so
+	// the endpoint reports what the process actually runs on.
+	Config map[string]config.Value
 }
 
 type PassReader interface {
@@ -57,6 +61,7 @@ func NewRouter(d Deps) http.Handler {
 	mux.HandleFunc("GET /admin/chaos", d.getChaos)
 	mux.HandleFunc("POST /admin/chaos", d.postChaos)
 	mux.HandleFunc("DELETE /admin/chaos", d.deleteChaos)
+	mux.HandleFunc("GET /admin/config", d.getConfig)
 
 	var h http.Handler = mux
 	h = chaosMiddleware(d.Chaos, d.Draw)(h)

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/choffmann/ferry/internal/chaos"
+	"github.com/choffmann/ferry/internal/obs"
 )
 
 func withToken(t *testing.T, h http.Handler, method, path, body, token string) *httptest.ResponseRecorder {
@@ -113,5 +114,73 @@ func TestDeleteChaosResets(t *testing.T) {
 	}
 	if rec := withToken(t, h, http.MethodGet, "/readyz", "", ""); rec.Code != http.StatusOK {
 		t.Errorf("readyz = %d after the reset, want 200", rec.Code)
+	}
+}
+
+func TestConfigNeedsTheToken(t *testing.T) {
+	h, _ := newTestServer(t)
+	for _, token := range []string{"", "wrong"} {
+		rec := withToken(t, h, http.MethodGet, "/admin/config", "", token)
+		if rec.Code != http.StatusUnauthorized {
+			t.Errorf("status with token %q = %d, want 401", token, rec.Code)
+		}
+	}
+}
+
+func TestConfigReportsValueAndSource(t *testing.T) {
+	h, _ := newTestServer(t)
+	rec := withToken(t, h, http.MethodGet, "/admin/config", "", "test-token")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body)
+	}
+
+	var body struct {
+		Version obs.BuildInfo `json:"version"`
+		Config  map[string]struct {
+			Value  any    `json:"value"`
+			Source string `json:"source"`
+		} `json:"config"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("body is not the expected JSON: %s", rec.Body)
+	}
+
+	for _, key := range []string{"port", "tickets_dir", "database_url", "admin_token"} {
+		if _, ok := body.Config[key]; !ok {
+			t.Errorf("%s is missing from the report", key)
+		}
+	}
+	if got := body.Config["tickets_dir"]; got.Source != "env" {
+		t.Errorf("tickets_dir source = %q, want env", got.Source)
+	}
+	// Nobody set PORT, so the value the process runs on came out of the default.
+	if got := body.Config["port"]; got.Source != "default" {
+		t.Errorf("port source = %q, want default", got.Source)
+	}
+	if got := body.Config["admin_token"].Value; got != "set" {
+		t.Errorf("admin_token = %v, want \"set\"", got)
+	}
+}
+
+// The endpoint sits behind the token, which is no reason to hand the token
+// back out through it.
+func TestConfigCarriesNoSecret(t *testing.T) {
+	h, _ := newTestServer(t)
+	rec := withToken(t, h, http.MethodGet, "/admin/config", "", "test-token")
+
+	for _, secret := range []string{"test-token", "hunter2"} {
+		if strings.Contains(rec.Body.String(), secret) {
+			t.Errorf("the report carries %q:\n%s", secret, rec.Body)
+		}
+	}
+}
+
+// PAYMENTS_URL belongs to the worker, and the worker has no HTTP server. The
+// endpoint describes this process, not the system it runs in.
+func TestConfigDoesNotClaimToKnowTheWholeSystem(t *testing.T) {
+	h, _ := newTestServer(t)
+	rec := withToken(t, h, http.MethodGet, "/admin/config", "", "test-token")
+	if strings.Contains(rec.Body.String(), "payments_url") {
+		t.Errorf("the report claims a variable ferry serve does not read:\n%s", rec.Body)
 	}
 }

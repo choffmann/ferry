@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	interval   = time.Second
-	batchSize  = 10
-	askTimeout = 5 * time.Second
+	interval     = time.Second
+	batchSize    = 10
+	askTimeout   = 5 * time.Second
+	tickDeadline = 8 * time.Second
 )
 
 // Charger is the payment service as the worker needs it. payments.Client is the
@@ -52,7 +53,13 @@ func (w *Worker) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
-			if _, err := w.Tick(ctx); err != nil && ctx.Err() == nil {
+			// The tick runs on a context the signal does not cancel, so every
+			// booking it claimed is either settled or released before the
+			// process goes. Its own deadline keeps that bounded.
+			tickCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tickDeadline)
+			_, err := w.Tick(tickCtx)
+			cancel()
+			if err != nil && ctx.Err() == nil {
 				w.logger.Error("settling the open bookings failed", "error", err)
 			}
 		}

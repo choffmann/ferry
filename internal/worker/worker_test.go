@@ -326,3 +326,59 @@ func TestADeclinedBookingGetsNoPass(t *testing.T) {
 		t.Error("a declined booking got a boarding pass")
 	}
 }
+
+// A tick that has started runs to its end even after the signal arrived, so no
+// booking is left claimed by a process that is already gone.
+func TestRunFinishesTheTickItStarted(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-started:
+		default:
+			close(started)
+		}
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"approved","reference":"pay-test"}`))
+	}))
+	defer srv.Close()
+
+	f, b := bookedFake(t, 2)
+	passes := newPasses()
+	w := newWorkerWithPasses(f, srv.URL, passes)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Run(ctx) }()
+
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the worker never asked the payment service")
+	}
+
+	// The signal arrives while the payment service is still answering.
+	cancel()
+	close(release)
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("Run did not return after the context was cancelled")
+	}
+
+	got, err := f.Booking(context.Background(), b.ID)
+	if err != nil {
+		t.Fatalf("Booking: %v", err)
+	}
+	if got.Status != domain.StatusConfirmed {
+		t.Errorf("status = %q, want the tick to have finished with confirmed", got.Status)
+	}
+	if _, ok := passes.get(b.ID); !ok {
+		t.Error("the tick did not write the boarding pass before it stopped")
+	}
+}

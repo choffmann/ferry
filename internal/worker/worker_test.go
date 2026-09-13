@@ -382,3 +382,44 @@ func TestRunFinishesTheTickItStarted(t *testing.T) {
 		t.Error("the tick did not write the boarding pass before it stopped")
 	}
 }
+
+// The deadline is what keeps "runs to its end" bounded. Without it a payment
+// service that never answers would hang Run for good.
+func TestRunGivesUpOnATickThatNeverAnswers(t *testing.T) {
+	defer worker.SetTickDeadline(300 * time.Millisecond)()
+
+	blocked := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-blocked
+	}))
+	defer srv.Close()
+	defer close(blocked)
+
+	f, b := bookedFake(t, 2)
+	w := newWorkerWithPasses(f, srv.URL, newPasses())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- w.Run(ctx) }()
+
+	// Long enough for a tick to start and run out of time.
+	time.Sleep(1500 * time.Millisecond)
+	cancel()
+
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return, the tick deadline did not bound it")
+	}
+
+	got, err := f.Booking(context.Background(), b.ID)
+	if err != nil {
+		t.Fatalf("Booking: %v", err)
+	}
+	if got.Status != domain.StatusPending {
+		t.Errorf("status = %q, want pending", got.Status)
+	}
+}

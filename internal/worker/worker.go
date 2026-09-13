@@ -15,11 +15,13 @@ import (
 )
 
 const (
-	interval     = time.Second
-	batchSize    = 10
-	askTimeout   = 5 * time.Second
-	tickDeadline = 8 * time.Second
+	interval   = time.Second
+	batchSize  = 10
+	askTimeout = 5 * time.Second
 )
+
+// tickDeadline is a variable so the tests can shorten it.
+var tickDeadline = 8 * time.Second
 
 // Charger is the payment service as the worker needs it. payments.Client is the
 // implementation the binary passes in.
@@ -58,8 +60,9 @@ func (w *Worker) Run(ctx context.Context) error {
 			// process goes. Its own deadline keeps that bounded.
 			tickCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tickDeadline)
 			_, err := w.Tick(tickCtx)
+			expired := tickCtx.Err() != nil
 			cancel()
-			if err != nil && ctx.Err() == nil {
+			if err != nil && !expired {
 				w.logger.Error("settling the open bookings failed", "error", err)
 			}
 		}

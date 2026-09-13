@@ -18,7 +18,7 @@ func TestPDFStartsAndEndsLikeAPDF(t *testing.T) {
 		t.Errorf("the file does not start with a PDF header: %q", out[:min(16, len(out))])
 	}
 	if !bytes.HasSuffix(out, []byte("%%EOF\n")) {
-		t.Error("the file does not end with %%EOF")
+		t.Error("the file does not end with an EOF marker")
 	}
 }
 

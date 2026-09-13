@@ -26,14 +26,21 @@ type Charger interface {
 	Charge(ctx context.Context, req payments.ChargeRequest) (payments.ChargeResponse, error)
 }
 
+// PassWriter is the boarding pass as the worker needs it. ticket.Issuer is the
+// implementation the binary passes in.
+type PassWriter interface {
+	Issue(ctx context.Context, b domain.Booking) error
+}
+
 type Worker struct {
 	queue    store.Queue
 	payments Charger
+	passes   PassWriter
 	logger   *slog.Logger
 }
 
-func New(q store.Queue, p Charger, l *slog.Logger) *Worker {
-	return &Worker{queue: q, payments: p, logger: l}
+func New(q store.Queue, p Charger, passes PassWriter, l *slog.Logger) *Worker {
+	return &Worker{queue: q, payments: p, passes: passes, logger: l}
 }
 
 func (w *Worker) Run(ctx context.Context) error {
@@ -97,6 +104,18 @@ func (w *Worker) settle(ctx context.Context, b domain.Booking) bool {
 	s := domain.Settlement{BookingID: b.ID}
 	switch res.Status {
 	case payments.Approved:
+		// The pass is written before the status, so a confirmed booking always
+		// has one. A directory that cannot be written is a fault of the
+		// deployment, not a statement about the payment, so the booking goes
+		// back into the queue.
+		confirmed := b
+		confirmed.Status = domain.StatusConfirmed
+		confirmed.PaymentRef = res.Reference
+		if err := w.passes.Issue(ctx, confirmed); err != nil {
+			w.logger.Error("the boarding pass could not be written, the booking stays open",
+				"booking_id", b.ID, "error", err)
+			return w.releaseAndKeepOpen(ctx, b.ID)
+		}
 		s.Status, s.Reference = domain.StatusConfirmed, res.Reference
 	case payments.Declined:
 		s.Status, s.Reason = domain.StatusFailed, res.Reason

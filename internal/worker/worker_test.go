@@ -3,8 +3,10 @@ package worker_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,8 +39,41 @@ func bookedFake(t *testing.T, passengers int) (*store.Fake, domain.Booking) {
 	return f, b
 }
 
+// passes records what the worker asked for, and can be made to fail the way a
+// missing volume does.
+type passRecorder struct {
+	mu     sync.Mutex
+	issued map[string]domain.Booking
+	err    error
+}
+
+func newPasses() *passRecorder {
+	return &passRecorder{issued: map[string]domain.Booking{}}
+}
+
+func (p *passRecorder) Issue(ctx context.Context, b domain.Booking) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.err != nil {
+		return p.err
+	}
+	p.issued[b.ID] = b
+	return nil
+}
+
+func (p *passRecorder) get(id string) (domain.Booking, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	b, ok := p.issued[id]
+	return b, ok
+}
+
 func newWorker(q store.Queue, url string) *worker.Worker {
-	return worker.New(q, payments.NewClient(url, 2*time.Second),
+	return newWorkerWithPasses(q, url, newPasses())
+}
+
+func newWorkerWithPasses(q store.Queue, url string, p worker.PassWriter) *worker.Worker {
+	return worker.New(q, payments.NewClient(url, 2*time.Second), p,
 		obs.NewLogger(&bytes.Buffer{}))
 }
 
@@ -145,7 +180,7 @@ func (s stubCharger) Charge(context.Context, payments.ChargeRequest) (payments.C
 
 func TestTickLeavesTheBookingOpenOnAnUnrecognisedStatus(t *testing.T) {
 	f, b := bookedFake(t, 2)
-	w := worker.New(f, stubCharger{res: payments.ChargeResponse{Status: "pending"}},
+	w := worker.New(f, stubCharger{res: payments.ChargeResponse{Status: "pending"}}, newPasses(),
 		obs.NewLogger(&bytes.Buffer{}))
 
 	if _, err := w.Tick(context.Background()); err != nil {
@@ -190,5 +225,104 @@ func TestRunStopsWithItsContext(t *testing.T) {
 	cancel()
 	if err := newWorker(newFake(), srv.URL).Run(ctx); err != nil {
 		t.Errorf("Run: %v", err)
+	}
+}
+
+// The pass carries the status, so the worker has to hand in the booking as it
+// will look after settling. Issuing the booking as it stands would print a
+// confirmed booking with a pending pass.
+func TestTickIssuesThePassAsConfirmed(t *testing.T) {
+	srv := httptest.NewServer(payments.NewRouter(obs.NewLogger(&bytes.Buffer{})))
+	defer srv.Close()
+
+	f, b := bookedFake(t, 2)
+	passes := newPasses()
+	if _, err := newWorkerWithPasses(f, srv.URL, passes).Tick(context.Background()); err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+
+	issued, ok := passes.get(b.ID)
+	if !ok {
+		t.Fatal("no pass was issued for the confirmed booking")
+	}
+	if issued.Status != domain.StatusConfirmed {
+		t.Errorf("the pass was issued with status %q, want confirmed", issued.Status)
+	}
+	if issued.PaymentRef == "" {
+		t.Error("the pass was issued without a payment reference")
+	}
+}
+
+// A ticket directory that cannot be written is an infrastructure fault. The
+// booking goes back into the queue instead of being confirmed without a pass.
+func TestTickKeepsTheBookingOpenWhenThePassCannotBeWritten(t *testing.T) {
+	srv := httptest.NewServer(payments.NewRouter(obs.NewLogger(&bytes.Buffer{})))
+	defer srv.Close()
+
+	f, b := bookedFake(t, 2)
+	passes := newPasses()
+	passes.err = errors.New("ticket directory /tickets: permission denied")
+
+	n, err := newWorkerWithPasses(f, srv.URL, passes).Tick(context.Background())
+	if err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if n != 0 {
+		t.Errorf("settled %d bookings, want 0", n)
+	}
+
+	got, err := f.Booking(context.Background(), b.ID)
+	if err != nil {
+		t.Fatalf("Booking: %v", err)
+	}
+	if got.Status != domain.StatusPending {
+		t.Errorf("status = %q, want pending", got.Status)
+	}
+}
+
+// The claim goes back with it, otherwise the booking waits a full minute for
+// the claim to go stale before anyone looks at it again.
+func TestAFailedPassReleasesTheClaim(t *testing.T) {
+	srv := httptest.NewServer(payments.NewRouter(obs.NewLogger(&bytes.Buffer{})))
+	defer srv.Close()
+
+	f, b := bookedFake(t, 2)
+	passes := newPasses()
+	passes.err = errors.New("ticket directory /tickets: permission denied")
+	w := newWorkerWithPasses(f, srv.URL, passes)
+
+	if _, err := w.Tick(context.Background()); err != nil {
+		t.Fatalf("first Tick: %v", err)
+	}
+
+	passes.mu.Lock()
+	passes.err = nil
+	passes.mu.Unlock()
+
+	if _, err := w.Tick(context.Background()); err != nil {
+		t.Fatalf("second Tick: %v", err)
+	}
+	got, err := f.Booking(context.Background(), b.ID)
+	if err != nil {
+		t.Fatalf("Booking: %v", err)
+	}
+	if got.Status != domain.StatusConfirmed {
+		t.Errorf("status = %q after the directory became writable, want confirmed", got.Status)
+	}
+}
+
+// A decline needs no pass. Writing one for a booking that is about to fail
+// would leave a boarding pass for a journey nobody paid for.
+func TestADeclinedBookingGetsNoPass(t *testing.T) {
+	srv := httptest.NewServer(payments.NewRouter(obs.NewLogger(&bytes.Buffer{})))
+	defer srv.Close()
+
+	f, b := bookedFake(t, 8)
+	passes := newPasses()
+	if _, err := newWorkerWithPasses(f, srv.URL, passes).Tick(context.Background()); err != nil {
+		t.Fatalf("Tick: %v", err)
+	}
+	if _, ok := passes.get(b.ID); ok {
+		t.Error("a declined booking got a boarding pass")
 	}
 }

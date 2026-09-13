@@ -56,7 +56,10 @@ func (i *Issuer) Issue(ctx context.Context, b domain.Booking) error {
 	if err != nil {
 		return fmt.Errorf("boarding pass of booking %s: %w", b.ID, err)
 	}
-	return i.store.Write(b.ID, PDF(text.String(), issuedAt))
+	if err := i.store.Write(b.ID, PDF(text.String(), issuedAt)); err != nil {
+		return fmt.Errorf("storing the boarding pass of booking %s: %w", b.ID, err)
+	}
+	return nil
 }
 
 func (i *Issuer) connection(ctx context.Context, id string) (domain.Connection, error) {

@@ -71,8 +71,12 @@ func TestIssueReportsADirectoryItCannotWriteTo(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(passes.Dir(), 0o700) })
 
-	if err := iss.Issue(context.Background(), b); err == nil {
+	err := iss.Issue(context.Background(), b)
+	if err == nil {
 		t.Fatal("Issue into a read-only directory returned no error")
+	}
+	if !strings.Contains(err.Error(), b.ID) {
+		t.Errorf("error %q does not name the booking", err)
 	}
 }
 

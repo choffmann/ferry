@@ -119,6 +119,9 @@ func (d Deps) bookingTicket(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err != nil {
+		obs.LoggerFrom(r.Context()).Error(
+			"the boarding pass could not be read",
+			"booking_id", b.ID, "tickets_dir", d.Passes.Dir(), "error", err)
 		writeError(w, r, http.StatusInternalServerError, "boarding pass could not be read")
 		return
 	}

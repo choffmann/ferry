@@ -71,6 +71,8 @@ func escape(line string) string {
 		case '\\', '(', ')':
 			b.WriteByte('\\')
 			b.WriteByte(byte(r))
+		case '\r':
+			b.WriteString(`\r`)
 		default:
 			b.WriteByte(winAnsi(r))
 		}

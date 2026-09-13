@@ -77,6 +77,15 @@ func TestTextIsEscapedForAPDFString(t *testing.T) {
 	}
 }
 
+// A checkout with core.autocrlf set turns the template's line endings into
+// CRLF, so a stray \r would otherwise land in every line of the file.
+func TestACarriageReturnIsEscaped(t *testing.T) {
+	out := string(PDF("Route\rFlensburg", testIssuedAt))
+	if !strings.Contains(out, `(Route\rFlensburg) Tj`) {
+		t.Errorf("the carriage return is not escaped:\n%s", out)
+	}
+}
+
 // The timetable carries Sønderborg and Glücksburg. WinAnsi puts both at a
 // single byte; a raw UTF-8 sequence would show up as two wrong glyphs.
 func TestLatinOneCharactersBecomeASingleByte(t *testing.T) {

@@ -163,7 +163,10 @@ func TestLoadFallsBackForTheTicketDirectory(t *testing.T) {
 }
 
 func TestEffectiveReportsWhereEveryValueCameFrom(t *testing.T) {
-	c, err := Load(env(required(map[string]string{"TICKETS_DIR": "/var/lib/ferry/tickets"})))
+	c, err := Load(env(required(map[string]string{
+		"TICKETS_DIR":  "/var/lib/ferry/tickets",
+		"PAYMENTS_URL": "http://payments:8081",
+	})))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
@@ -171,6 +174,9 @@ func TestEffectiveReportsWhereEveryValueCameFrom(t *testing.T) {
 
 	if got := eff["tickets_dir"]; got.Value != "/var/lib/ferry/tickets" || got.Source != SourceEnv {
 		t.Errorf("tickets_dir = %+v, want the value from the environment", got)
+	}
+	if got := eff["payments_url"]; got.Value != "http://payments:8081" || got.Source != SourceEnv {
+		t.Errorf("payments_url = %+v, want the value from the environment", got)
 	}
 	if got := eff["port"]; got.Value != DefaultPort || got.Source != SourceDefault {
 		t.Errorf("port = %+v, want the default", got)

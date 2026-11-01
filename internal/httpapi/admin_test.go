@@ -145,7 +145,7 @@ func TestConfigReportsValueAndSource(t *testing.T) {
 		t.Fatalf("body is not the expected JSON: %s", rec.Body)
 	}
 
-	for _, key := range []string{"port", "tickets_dir", "database_url", "admin_token"} {
+	for _, key := range []string{"port", "tickets_dir", "database_url", "admin_token", "payments_url"} {
 		if _, ok := body.Config[key]; !ok {
 			t.Errorf("%s is missing from the report", key)
 		}
@@ -175,12 +175,12 @@ func TestConfigCarriesNoSecret(t *testing.T) {
 	}
 }
 
-// PAYMENTS_URL belongs to the worker, and the worker has no HTTP server. The
+// ASSETS_DIR belongs to the worker, and the worker has no HTTP server. The
 // endpoint describes this process, not the system it runs in.
 func TestConfigDoesNotClaimToKnowTheWholeSystem(t *testing.T) {
 	h, _ := newTestServer(t)
 	rec := withToken(t, h, http.MethodGet, "/admin/config", "", "test-token")
-	if strings.Contains(rec.Body.String(), "payments_url") {
+	if strings.Contains(rec.Body.String(), "assets_dir") {
 		t.Errorf("the report claims a variable ferry serve does not read:\n%s", rec.Body)
 	}
 }

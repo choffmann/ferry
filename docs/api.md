@@ -206,7 +206,8 @@ mit dem er tatsächlich läuft, sowie die Quelle dieses Werts.
     "port": { "value": 8080, "source": "default" },
     "tickets_dir": { "value": "/var/lib/ferry/tickets", "source": "env" },
     "database_url": { "value": "postgres://ferry:***@db:5432/ferry?sslmode=disable", "source": "env" },
-    "admin_token": { "value": "set", "source": "env" }
+    "admin_token": { "value": "set", "source": "env" },
+    "payments_url": { "value": "http://payments:8081", "source": "env" }
   }
 }
 ```
@@ -218,7 +219,7 @@ Zwei Werte sind gekürzt, damit der Endpunkt selbst kein Geheimnis preisgibt:
 `admin_token` erscheint nur als `set` oder `not set`, nie als der Token selbst.
 Die Datenbankadresse erscheint ohne ihr Passwort.
 
-Der Endpunkt beschreibt nur die Konfiguration dieses Prozesses. `PAYMENTS_URL`
-liest allein der Worker, der keinen HTTP-Server hat und folglich auch kein
-`/admin/config` anbietet. Deshalb taucht die Variable in dieser Antwort nicht
-auf.
+Der Endpunkt beschreibt nur die Konfiguration dieses Prozesses. `payments_url`
+ist die Adresse, die `ferry serve` für die Startseite abfragt. Ob der Worker
+dieselbe Adresse verwendet, lässt sich hier nicht ablesen. Er hat keinen
+HTTP-Server und bietet folglich auch kein `/admin/config` an.

@@ -86,7 +86,7 @@ func Load(getenv func(string) string) (Config, error) {
 	if raw := getenv("TICKETS_DIR"); raw != "" {
 		c.TicketsDir = raw
 	}
-	for _, name := range []string{"PORT", "ADMIN_TOKEN", "DATABASE_URL", "TICKETS_DIR"} {
+	for _, name := range []string{"PORT", "ADMIN_TOKEN", "DATABASE_URL", "TICKETS_DIR", "PAYMENTS_URL"} {
 		if getenv(name) != "" {
 			c.sources[name] = SourceEnv
 		}
@@ -169,6 +169,7 @@ func (c Config) Effective() map[string]Value {
 		"tickets_dir":  {Value: c.TicketsDir, Source: c.source("TICKETS_DIR")},
 		"database_url": {Value: RedactDSN(c.DatabaseURL), Source: c.source("DATABASE_URL")},
 		"admin_token":  {Value: tokenState(c.AdminToken), Source: c.source("ADMIN_TOKEN")},
+		"payments_url": {Value: c.PaymentsURL, Source: c.source("PAYMENTS_URL")},
 	}
 }
 

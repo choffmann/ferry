@@ -35,6 +35,7 @@
           ansible
           kubectl
           kind
+          kubernetes-helm
 
           git
           curl

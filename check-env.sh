@@ -27,7 +27,7 @@ check_cmd() {
     fi
 }
 
-printf 'ferry check-env, Stufe Block 8\n\n'
+printf 'ferry check-env, Stufe Block 9\n\n'
 
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*)
@@ -54,6 +54,7 @@ check_cmd tofu "tofu version" "Installation: https://opentofu.org/docs/intro/ins
 check_cmd ansible "ansible --version" "Installation: https://docs.ansible.com/ansible/latest/installation_guide/"
 check_cmd kubectl "kubectl version --client" "Installation: https://kubernetes.io/docs/tasks/tools/"
 check_cmd kind "kind version" "Installation: https://kind.sigs.k8s.io/docs/user/quick-start/"
+check_cmd helm "helm version --short" "Installation: https://helm.sh/docs/intro/install/"
 
 if command -v docker >/dev/null 2>&1; then
     if docker info >/dev/null 2>&1; then

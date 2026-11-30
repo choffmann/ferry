@@ -11,20 +11,13 @@
     forEachSupportedSystem = f:
       inputs.nixpkgs.lib.genAttrs supportedSystems (system:
         f {
-          pkgs = import inputs.nixpkgs {
-            inherit system;
-            overlays = [inputs.self.overlays.default];
-          };
+          pkgs = import inputs.nixpkgs {inherit system;};
         });
   in {
-    overlays.default = final: prev: {
-      go = final."go_1_${toString goVersion}";
-    };
-
     devShells = forEachSupportedSystem ({pkgs}: {
       default = pkgs.mkShell {
         packages = with pkgs; [
-          go
+          pkgs."go_1_${toString goVersion}"
           gotools
           golangci-lint
 

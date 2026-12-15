@@ -3,11 +3,11 @@ package audit
 import "strings"
 
 type stage struct {
-	Name     string
-	Base     string
-	User     string
-	Line     int
-	CopyFrom []string
+	Name string
+	Base string
+	Root string // the external image at the end of the chain of bases
+	User string
+	Line int
 }
 
 func parseDockerfile(src string) []stage {
@@ -37,13 +37,14 @@ func parseDockerfile(src string) []stage {
 			if len(args) >= 3 && strings.EqualFold(args[1], "AS") {
 				s.Name = args[2]
 			}
-			stages = append(stages, s)
-		case "COPY", "ADD":
-			for _, f := range fields[1:] {
-				if from, ok := strings.CutPrefix(f, "--from="); ok && len(stages) > 0 {
-					stages[len(stages)-1].CopyFrom = append(stages[len(stages)-1].CopyFrom, from)
+			// A stage inherits USER and toolchain from the stage it builds on.
+			s.Root = s.Base
+			for _, parent := range stages {
+				if parent.Name != "" && strings.EqualFold(parent.Name, s.Base) {
+					s.User, s.Root = parent.User, parent.Root
 				}
 			}
+			stages = append(stages, s)
 		case "USER":
 			if len(stages) > 0 && len(fields) > 1 {
 				stages[len(stages)-1].User = fields[1]

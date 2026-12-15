@@ -368,3 +368,11 @@ func TestLiveOffListsWhatItWouldCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveMissingPrebuiltImageWarns(t *testing.T) {
+	f := newLive(t, map[string]string{".env.example": "ADMIN_TOKEN=dev\n"})
+	f.upErr = &runError{err: errors.New("exit status 1"), stderr: "Error response from daemon: pull access denied for payments, repository does not exist"}
+	if r := findResult(t, runLive(f.env, f.cfg), "stack starts"); r.Status != Warn || !strings.Contains(r.Detail, "build section") {
+		t.Errorf("result = %+v", r)
+	}
+}

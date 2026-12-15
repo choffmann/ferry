@@ -178,7 +178,7 @@ func (c *composeFile) apiService() (composeService, bool) {
 		if serveWord.MatchString(s.commandLine()) {
 			byCommand = append(byCommand, s)
 		}
-		if s.commandLine() == "" && s.Build != nil && (strings.Contains(n, "api") || n == "app" || n == "ferry") {
+		if s.commandLine() == "" && (strings.Contains(n, "api") || n == "app" || n == "ferry") {
 			byName = append(byName, s)
 		}
 	}

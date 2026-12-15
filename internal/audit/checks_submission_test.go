@@ -44,13 +44,13 @@ func TestUpstreamMerged(t *testing.T) {
 	commit(t, dir, map[string]string{"a": "b"}, "more")
 
 	env := newEnv(t, dir, nil)
-	env.upstreamCommit = first
+	env.releases = []release{{tag: "v0.5.1", commit: first}}
 	if r := findResult(t, checkSubmission(env), "upstream v0.5.1"); r.Status != OK {
 		t.Errorf("merged: %+v", r)
 	}
 
 	env = newEnv(t, dir, nil)
-	env.upstreamCommit = strings.Repeat("a", 40)
+	env.releases = []release{{tag: "v0.5.1", commit: strings.Repeat("a", 40)}}
 	r := findResult(t, checkSubmission(env), "upstream v0.5.1")
 	if r.Status != Warn || !strings.Contains(r.Detail, "git merge v0.5.1") {
 		t.Errorf("unknown commit: %+v", r)
@@ -119,5 +119,41 @@ func TestEmptyRepoDoesNotAbort(t *testing.T) {
 	r := findResult(t, checkSubmission(newEnv(t, dir, nil)), "upstream v0.5.1")
 	if r.Status != Warn || !strings.Contains(r.Detail, "no commits yet") {
 		t.Errorf("result = %+v", r)
+	}
+}
+
+func TestAuthorsLeaveOutTheNewestMergedRelease(t *testing.T) {
+	dir := newRepo(t, map[string]string{"README.md": "just up"})
+	old := git(t, dir, "rev-parse", "HEAD")
+	git(t, dir, "config", "user.name", "carol")
+	commit(t, dir, map[string]string{"a": "b"}, "team work")
+
+	env := newEnv(t, dir, nil)
+	env.releases = []release{{tag: "v0.5.1", commit: strings.Repeat("a", 40)}, {tag: "v0.4.0", commit: old}}
+	results := checkSubmission(env)
+	if r := findResult(t, results, "commits per author"); r.Title != "commits per author: carol 1" {
+		t.Errorf("authors = %q", r.Title)
+	}
+	if r := findResult(t, results, "upstream v0.5.1"); r.Status != Warn || !strings.Contains(r.Detail, "newest merged release: v0.4.0") {
+		t.Errorf("upstream = %+v", r)
+	}
+}
+
+// A rebased upstream has new commit ids but keeps subject and author.
+func TestUpstreamRebasedCountsAsMerged(t *testing.T) {
+	dir := newRepo(t, map[string]string{"README.md": "just up"})
+	git(t, dir, "config", "user.name", "lecturer")
+	commit(t, dir, map[string]string{"flake.nix": "x"}, "fix(nix): last release commit")
+	git(t, dir, "config", "user.name", "carol")
+	commit(t, dir, map[string]string{"a": "b"}, "team work")
+
+	env := newEnv(t, dir, nil)
+	env.releases = []release{{tag: "v0.5.1", commit: strings.Repeat("a", 40), subject: "fix(nix): last release commit"}}
+	results := checkSubmission(env)
+	if r := findResult(t, results, "upstream v0.5.1"); r.Status != OK {
+		t.Errorf("upstream = %+v", r)
+	}
+	if r := findResult(t, results, "commits per author"); strings.Contains(r.Title, "lecturer") || !strings.Contains(r.Title, "carol 1") {
+		t.Errorf("authors = %q", r.Title)
 	}
 }

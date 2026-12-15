@@ -286,3 +286,17 @@ func TestK8sAgainstReferenceSolution(t *testing.T) {
 	}
 	check("helm")
 }
+
+// The state after lab 9: plain manifests, no overlays yet.
+func TestPlainManifestsAreStillJudged(t *testing.T) {
+	dir := newRepo(t, map[string]string{"k8s/ferry-api.yaml": apiDeployment, "k8s/postgres.yaml": postgresDeployment})
+	results := checkK8s(newEnv(t, dir, nil))
+	if r := findResult(t, results, "overlays render"); r.Status != Fail || r.Detail != "missing: k8s/overlays/dev, k8s/overlays/prod" {
+		t.Errorf("overlays: %+v", r)
+	}
+	for _, part := range []string{"readiness and liveness", "Postgres", "no literal secrets"} {
+		if r := findResult(t, results, part); r.Status != OK {
+			t.Errorf("%s: %+v", part, r)
+		}
+	}
+}

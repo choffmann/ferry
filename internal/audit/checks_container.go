@@ -57,9 +57,9 @@ func checkDockerfile(e *Env) []Result {
 		stagesRes.Detail = "the Dockerfile has a single stage"
 	} else {
 		for _, s := range runtime {
-			if strings.HasPrefix(s.Base, "golang") {
+			if strings.HasPrefix(s.Root, "golang") {
 				stagesRes.Status = Warn
-				stagesRes.Detail = fmt.Sprintf("Dockerfile:%d: runtime stage is based on %s and ships the toolchain", s.Line, s.Base)
+				stagesRes.Detail = fmt.Sprintf("Dockerfile:%d: runtime stage is based on %s and ships the toolchain", s.Line, s.Root)
 				break
 			}
 		}

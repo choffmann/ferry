@@ -81,7 +81,7 @@ type Env struct {
 	composeErr    error
 	composeLoaded bool
 
-	upstreamCommit string // empty means releaseV051
+	releases []release // nil means upstreamReleases
 }
 
 type Options struct {

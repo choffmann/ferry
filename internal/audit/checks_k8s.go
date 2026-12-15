@@ -80,7 +80,40 @@ func k8sBlock(title string) Block {
 	return Block10
 }
 
+// plainManifests reads every object under k8s/ as written, for repositories
+// that have not moved to overlays yet.
+func (e *Env) plainManifests() []object {
+	var out []object
+	_ = filepath.WalkDir(filepath.Join(e.Dir, "k8s"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasPrefix(filepath.Ext(p), ".y") {
+			return nil
+		}
+		rel, _ := filepath.Rel(e.Dir, p)
+		src, _ := e.readFile(filepath.ToSlash(rel))
+		objs, _ := parseObjects(src)
+		out = append(out, objs...)
+		return nil
+	})
+	return out
+}
+
 func (e *Env) checkPath(p deployPath) []Result {
+	if p == pathKustomize {
+		var missing []string
+		for _, dir := range []string{"k8s/overlays/dev", "k8s/overlays/prod"} {
+			if !e.isDir(dir) {
+				missing = append(missing, dir)
+			}
+		}
+		if len(missing) > 0 {
+			objs := e.plainManifests()
+			results := []Result{{Block: Block10, Status: Fail, Title: titleKustomize, Detail: "missing: " + strings.Join(missing, ", ")},
+				postgresResult(objs), probesResult(objs), literalsResult(objs)}
+			results = append(results, skipAll("helm/ not chosen", titleHelmLint)...)
+			return append(results, skipAll("needs both overlays", titleSeed, titleOverlays)...)
+		}
+	}
+
 	devObjs, devSkip, devErr := e.render(p, "dev")
 	prodObjs, prodSkip, prodErr := e.render(p, "prod")
 

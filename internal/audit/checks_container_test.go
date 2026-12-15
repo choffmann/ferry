@@ -101,3 +101,19 @@ func TestDockerfileUnshippedStageIsNotJudged(t *testing.T) {
 		t.Errorf("a test stage was judged: %+v", r)
 	}
 }
+
+func TestDockerfileUserIsInheritedFromBaseStage(t *testing.T) {
+	src := "FROM golang:1.26 AS build\nFROM scratch AS runtime\nUSER app:app\nFROM runtime AS ferry\nCOPY --from=build /f /f\n"
+	dir := newRepo(t, map[string]string{"Dockerfile": src})
+	if r := findResult(t, checkDockerfile(newEnv(t, dir, nil)), "do not run as root"); r.Status != OK {
+		t.Errorf("inherited USER ignored: %+v", r)
+	}
+}
+
+func TestDockerfileToolchainIsInheritedFromBaseStage(t *testing.T) {
+	src := "FROM golang:1.26 AS base\nFROM base AS ferry\nUSER app\n"
+	dir := newRepo(t, map[string]string{"Dockerfile": src})
+	if r := findResult(t, checkDockerfile(newEnv(t, dir, nil)), "separate stages"); r.Status != Warn {
+		t.Errorf("inherited toolchain ignored: %+v", r)
+	}
+}

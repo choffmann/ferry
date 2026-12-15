@@ -179,3 +179,11 @@ func TestComposeMigrationGateVariants(t *testing.T) {
 		}
 	}
 }
+
+func TestComposeAPIWithPrebuiltImage(t *testing.T) {
+	src := "services:\n  migrate: { image: 'ferry:latest', command: migrate }\n  app:\n    image: ferry:latest\n    depends_on: { migrate: { condition: service_completed_successfully } }\n"
+	dir := newRepo(t, map[string]string{"compose.yaml": src})
+	if r := findResult(t, checkCompose(newEnv(t, dir, nil)), "migration finishes"); r.Status != OK {
+		t.Errorf("result = %+v", r)
+	}
+}

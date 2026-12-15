@@ -261,6 +261,9 @@ func (l *liveRun) prepareStack(tmp string, meta buildMeta) (*stack, string) {
 // Trouble of the machine, not of the repository.
 var environmentTrouble = regexp.MustCompile(`(?i)toomanyrequests|no such host|i/o timeout|TLS handshake|network is unreachable|no space left`)
 
+// Images that a just recipe builds beforehand are unknown to compose.
+var missingImage = regexp.MustCompile(`(?i)pull access denied|repository does not exist|manifest unknown|No such image`)
+
 func (l *liveRun) probe(st *stack, meta buildMeta, certain bool) string {
 	ctx := l.e.Ctx
 	failed := Fail
@@ -275,6 +278,10 @@ func (l *liveRun) probe(st *stack, meta buildMeta, certain bool) string {
 		}
 		if environmentTrouble.MatchString(err.Error()) {
 			return "docker could not build here: " + lastLine(err)
+		}
+		if missingImage.MatchString(err.Error()) {
+			l.set(liveUp, Warn, lastLine(err)+"\nthe audit only builds services with a build section in the compose file")
+			return "failed before: " + liveUp
 		}
 		l.set(liveUp, failed, lastLine(err))
 		return "failed before: " + liveUp

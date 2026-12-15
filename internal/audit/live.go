@@ -318,7 +318,7 @@ func (l *liveRun) probe(st *stack, meta buildMeta) string {
 		if strings.Contains(err.Error(), "failed to solve") {
 			status = Fail
 		}
-		l.set(liveUp, status, lastLine(err))
+		l.set(liveUp, status, strings.TrimSpace(lastLine(err)+"\n"+l.crashes(l.states())))
 		return "failed before: " + liveUp
 	}
 	l.set(liveUp, OK, "")
@@ -332,7 +332,7 @@ func (l *liveRun) probe(st *stack, meta buildMeta) string {
 		if ctx.Err() != nil {
 			return "interrupted"
 		}
-		l.set(liveHealth, Warn, fmt.Sprintf("no 200 within %s\n%s", l.cfg.HealthTimeout, l.states()))
+		l.set(liveHealth, Warn, fmt.Sprintf("no 200 within %s\n%s", l.cfg.HealthTimeout, l.diagnosis()))
 		return "failed before: " + liveHealth
 	}
 	l.set(liveHealth, OK, "")
@@ -440,7 +440,7 @@ func (l *liveRun) book() string {
 	if confirmed {
 		l.set(liveBooking, OK, "")
 	} else if l.e.Ctx.Err() == nil {
-		l.set(liveBooking, Warn, fmt.Sprintf("booking is still %q after %s, do worker and payment service run?\n%s", booking.Status, l.cfg.ConfirmTimeout, l.states()))
+		l.set(liveBooking, Warn, fmt.Sprintf("booking is still %q after %s, do worker and payment service run?\n%s", booking.Status, l.cfg.ConfirmTimeout, l.diagnosis()))
 	}
 	return booking.ID
 }
@@ -509,6 +509,36 @@ func (l *liveRun) states() string {
 		return ""
 	}
 	return strings.TrimSpace(string(out))
+}
+
+// Exit code 0 is normal for migrate and seed.
+var crashed = regexp.MustCompile(`(?m)^(\S+): (Exited \([1-9]\d*\)|Restarting)`)
+
+const maxLogLine = 200
+
+// crashes quotes the last log line of every container that stopped with an error.
+func (l *liveRun) crashes(states string) string {
+	var lines []string
+	for _, m := range crashed.FindAllStringSubmatch(states, -1) {
+		out, err := l.docker(l.e.Ctx, "logs", "--no-color", "--no-log-prefix", "--tail", "5", m[1])
+		last := strings.TrimSpace(string(out))
+		if err != nil || last == "" {
+			continue
+		}
+		last = strings.TrimSpace(last[strings.LastIndex(last, "\n")+1:])
+		last = urlPassword.ReplaceAllString(last, "://***@")
+		if r := []rune(last); len(r) > maxLogLine {
+			last = string(r[:maxLogLine]) + "…"
+		}
+		lines = append(lines, m[1]+" says: "+last)
+	}
+	return strings.Join(lines, "\n")
+}
+
+// diagnosis is the state of all containers plus the reason why any stopped.
+func (l *liveRun) diagnosis() string {
+	states := l.states()
+	return strings.TrimSpace(states + "\n" + l.crashes(states))
 }
 
 // cleanup must also run after Ctrl-C, so it does not inherit the cancellation.

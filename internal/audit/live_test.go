@@ -82,6 +82,7 @@ type liveFixture struct {
 	resolved  string
 	inspect   string
 	ps        string
+	logs      string
 	upErr     error
 	configErr error
 	leftovers int // how often the project still shows up after down
@@ -134,6 +135,8 @@ func newLive(t *testing.T, files map[string]string) *liveFixture {
 				}
 			}
 			return fakeResponse{err: f.upErr}, true
+		case strings.Contains(line, " logs "):
+			return fakeResponse{out: f.logs}, true
 		case strings.Contains(line, "docker ps -aq"):
 			if f.leftovers > 0 {
 				f.leftovers--
@@ -444,9 +447,26 @@ func TestLiveBuildsPrebuiltImagesFromTheStageOfTheSameName(t *testing.T) {
 func TestLivePendingBookingShowsTheContainers(t *testing.T) {
 	f := newLive(t, nil)
 	f.ferry.gets = -1_000_000
-	f.ps = "worker: Exited (1) 3 seconds ago"
+	f.ps = "migrate: Exited (0) 9 seconds ago\nworker: Exited (1) 3 seconds ago\napi: Up 9 seconds"
+	f.logs = "starting\nerror: ticket directory ./tickets: mkdir ./tickets: permission denied, postgres://u:hunter2@db/x\n\n"
 	r := findResult(t, runLive(f.env, f.cfg), "booking is confirmed")
 	if r.Status != Warn || !strings.Contains(r.Detail, "worker: Exited (1)") {
+		t.Errorf("result = %+v", r)
+	}
+	if !strings.Contains(r.Detail, "worker says: error: ticket directory ./tickets: mkdir ./tickets: permission denied") {
+		t.Errorf("the reason is missing: %q", r.Detail)
+	}
+	if strings.Contains(r.Detail, "hunter2") || strings.Contains(r.Detail, "migrate says") || strings.Contains(r.Detail, "api says") {
+		t.Errorf("too much: %q", r.Detail)
+	}
+}
+
+func TestLiveFailedUpShowsWhyAContainerStopped(t *testing.T) {
+	f := newLive(t, nil)
+	f.upErr = &runError{err: errors.New("exit status 1"), stderr: `service "migrate" didn't complete successfully: exit 1`}
+	f.ps = "migrate: Exited (1) 1 second ago"
+	f.logs = "error: no such table\n"
+	if r := findResult(t, runLive(f.env, f.cfg), "stack starts"); !strings.Contains(r.Detail, "migrate says: error: no such table") {
 		t.Errorf("result = %+v", r)
 	}
 }

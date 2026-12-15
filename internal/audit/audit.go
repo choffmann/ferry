@@ -98,6 +98,7 @@ var catalog = []Check{
 	checkEnvFiles,
 	checkStagesAndTargets,
 	checkWorkflows,
+	checkInfra,
 }
 
 func Audit(ctx context.Context, opts Options, out io.Writer) int {

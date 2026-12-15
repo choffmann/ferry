@@ -31,7 +31,7 @@ USER app
 		t.Errorf("api FROM line = %d, want 4", st[1].Line)
 	}
 	var names []string
-	for _, s := range runtimeStages(st, []string{"api"}) {
+	for _, s := range runtimeStages(st, []string{"api", "payments"}) {
 		names = append(names, s.Name)
 	}
 	if len(names) != 2 || names[0] != "api" || names[1] != "payments" {

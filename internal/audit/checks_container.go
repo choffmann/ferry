@@ -69,7 +69,11 @@ func checkDockerfile(e *Env) []Result {
 	rootRes := Result{Block: Block4, Status: OK, Title: titleNonRoot}
 	var root []string
 	for _, s := range runtime {
-		if runsAsRoot(s.User) {
+		risk := s.rootRisk()
+		if risk == Fail || (risk == Warn && rootRes.Status == OK) {
+			rootRes.Status = risk
+		}
+		if risk != OK {
 			name := s.Name
 			if name == "" {
 				name = s.Base
@@ -78,7 +82,6 @@ func checkDockerfile(e *Env) []Result {
 		}
 	}
 	if len(root) > 0 {
-		rootRes.Status = Fail
 		rootRes.Detail = strings.Join(root, "\n")
 	}
 	results = append(results, rootRes)

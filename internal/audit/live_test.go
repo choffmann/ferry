@@ -74,15 +74,17 @@ func (f *fakeFerry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 type liveFixture struct {
-	dir      string
-	env      *Env
-	run      *fakeRunner
-	ferry    *fakeFerry
-	cfg      liveConfig
-	resolved string
-	inspect  string
-	ps       string
-	upErr    error
+	dir       string
+	env       *Env
+	run       *fakeRunner
+	ferry     *fakeFerry
+	cfg       liveConfig
+	resolved  string
+	inspect   string
+	ps        string
+	upErr     error
+	configErr error
+	leftovers int // how often the project still shows up after down
 	// compose file handed to `up`, and whether the clone had a .env by then
 	started map[string]any
 	clone   string
@@ -119,7 +121,7 @@ func newLive(t *testing.T, files map[string]string) *liveFixture {
 			f.clone = f.run.dirs[len(f.run.dirs)-1]
 			b, _ := os.ReadFile(filepath.Join(f.clone, ".env"))
 			f.dotEnv = string(b)
-			return fakeResponse{out: f.resolved}, true
+			return fakeResponse{out: strings.ReplaceAll(f.resolved, `"/x"`, `"`+filepath.ToSlash(f.clone)+`"`), err: f.configErr}, true
 		case strings.Contains(line, " up -d --build"):
 			fields := strings.Fields(line)
 			for i, w := range fields {
@@ -132,6 +134,12 @@ func newLive(t *testing.T, files map[string]string) *liveFixture {
 				}
 			}
 			return fakeResponse{err: f.upErr}, true
+		case strings.Contains(line, "docker ps -aq"):
+			if f.leftovers > 0 {
+				f.leftovers--
+				return fakeResponse{out: "abc\n"}, true
+			}
+			return fakeResponse{}, true
 		case strings.Contains(line, " ps -a "):
 			return fakeResponse{out: f.ps}, true
 		case strings.Contains(line, "image inspect"):
@@ -189,6 +197,9 @@ func TestLiveHappyPath(t *testing.T) {
 		last = i
 	}
 	for i, c := range f.run.calls {
+		if c == "docker compose version" {
+			continue
+		}
 		if strings.HasPrefix(c, "docker compose") && !strings.Contains(c, "-p ferry-audit-test") {
 			t.Errorf("compose call without the project name: %s", c)
 		}
@@ -278,11 +289,11 @@ func TestLiveUpFailsThenRestSkippedAndCleanedUp(t *testing.T) {
 	f.assertCleanedUp(t)
 }
 
-func TestLiveUnhealthyFails(t *testing.T) {
+func TestLiveUnhealthyWarns(t *testing.T) {
 	f := newLive(t, map[string]string{".env.example": "ADMIN_TOKEN=dev\n"})
 	f.ferry.unhealthy = true
 	results := runLive(f.env, f.cfg)
-	if r := findResult(t, results, "/healthz"); r.Status != Fail {
+	if r := findResult(t, results, "/healthz"); r.Status != Warn {
 		t.Errorf("healthz: %+v", r)
 	}
 	if r := findResult(t, results, "booking is confirmed"); r.Status != Skip {
@@ -311,7 +322,7 @@ func TestLiveEnvFile(t *testing.T) {
 		t.Errorf("undocumented copy: %+v", r)
 	}
 
-	f = newLive(t, map[string]string{".env.example": ""})
+	f = newLive(t, map[string]string{".env.example": "", "README.md": "just up"})
 	results := runLive(f.env, f.cfg)
 	if r := findResult(t, results, "clean clone has"); r.Status != Fail || !strings.Contains(r.Detail, "ADMIN_TOKEN") {
 		t.Errorf("no example: %+v", r)
@@ -381,13 +392,16 @@ func TestLiveMissingPrebuiltImageWarns(t *testing.T) {
 }
 
 func TestComposeVars(t *testing.T) {
-	src := "a: ${COMMIT:-unknown}\nb: ${DATABASE_URL:-}\nc: ${TOKEN:?set it}\nd: $${ESCAPED}\ne: $PLAIN\nf: ${TOKEN}\n"
-	all, needed := composeVars(src)
-	if got := strings.Join(all, " "); got != "COMMIT DATABASE_URL PLAIN TOKEN" {
-		t.Errorf("all = %q", got)
+	src := "a: ${COMMIT:-unknown}\nb: ${DATABASE_URL:-}\nc: ['${LEVEL}', '${TOKEN:?set it}']\nd: $${ESCAPED}\ne: $PLAIN # ${COMMENT}\nf: ${PLAIN:-x}\n"
+	vars := composeVars([]byte(src))
+	want := map[string]varUse{"COMMIT": varOptional, "DATABASE_URL": varOptional, "LEVEL": varBlank, "TOKEN": varRequired, "PLAIN": varBlank}
+	if len(vars) != len(want) {
+		t.Errorf("vars = %v", vars)
 	}
-	if got := strings.Join(needed, " "); got != "DATABASE_URL PLAIN TOKEN" {
-		t.Errorf("needed = %q", got)
+	for name, use := range want {
+		if vars[name] != use {
+			t.Errorf("%s = %v, want %v", name, vars[name], use)
+		}
 	}
 }
 

@@ -54,19 +54,21 @@ func parseDockerfile(src string) []stage {
 	return stages
 }
 
-// runtimeStages are the last stage plus every stage a compose service
-// builds as its target. Other stages may be test or dev stages that are
-// never shipped, so they are not judged.
+// runtimeStages are the stages the compose services build. Without a target
+// compose builds the last stage, which may be a dev stage otherwise.
 func runtimeStages(st []stage, targets []string) []stage {
 	want := map[string]bool{}
 	for _, t := range targets {
 		want[strings.ToLower(t)] = true
 	}
 	var out []stage
-	for i, s := range st {
-		if i == len(st)-1 || (s.Name != "" && want[strings.ToLower(s.Name)]) {
+	for _, s := range st {
+		if s.Name != "" && want[strings.ToLower(s.Name)] {
 			out = append(out, s)
 		}
+	}
+	if len(out) == 0 && len(st) > 0 {
+		out = st[len(st)-1:]
 	}
 	return out
 }
@@ -74,4 +76,28 @@ func runtimeStages(st []stage, targets []string) []stage {
 func runsAsRoot(user string) bool {
 	name, _, _ := strings.Cut(user, ":")
 	return name == "" || name == "root" || name == "0"
+}
+
+// Images known to start as root when the Dockerfile sets no USER.
+var rootBases = []string{"scratch", "alpine", "debian", "ubuntu", "busybox", "golang", "gcr.io/distroless/"}
+
+// rootRisk judges a stage: Fail when it certainly runs as root, Warn when
+// that depends on a base image the audit does not know.
+func (s stage) rootRisk() Status {
+	switch {
+	case s.User != "":
+		if runsAsRoot(s.User) {
+			return Fail
+		}
+		return OK
+	case strings.Contains(s.Root, "nonroot"):
+		return OK
+	}
+	for _, base := range rootBases {
+		rest, ok := strings.CutPrefix(s.Root, base)
+		if ok && (rest == "" || rest[0] == ':' || rest[0] == '@' || strings.HasSuffix(base, "/")) {
+			return Fail
+		}
+	}
+	return Warn
 }

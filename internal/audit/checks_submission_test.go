@@ -142,7 +142,7 @@ func TestAuthorsLeaveOutTheNewestMergedRelease(t *testing.T) {
 // A rebased upstream has new commit ids but keeps subject and author.
 func TestUpstreamRebasedCountsAsMerged(t *testing.T) {
 	dir := newRepo(t, map[string]string{"README.md": "just up"})
-	git(t, dir, "config", "user.name", "lecturer")
+	git(t, dir, "config", "user.name", upstreamAuthor)
 	commit(t, dir, map[string]string{"flake.nix": "x"}, "fix(nix): last release commit")
 	git(t, dir, "config", "user.name", "carol")
 	commit(t, dir, map[string]string{"a": "b"}, "team work")
@@ -153,7 +153,7 @@ func TestUpstreamRebasedCountsAsMerged(t *testing.T) {
 	if r := findResult(t, results, "upstream v0.5.1"); r.Status != OK {
 		t.Errorf("upstream = %+v", r)
 	}
-	if r := findResult(t, results, "commits per author"); strings.Contains(r.Title, "lecturer") || !strings.Contains(r.Title, "carol 1") {
+	if r := findResult(t, results, "commits per author"); strings.Contains(r.Title, upstreamAuthor) || !strings.Contains(r.Title, "carol 1") {
 		t.Errorf("authors = %q", r.Title)
 	}
 }

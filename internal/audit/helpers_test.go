@@ -14,6 +14,9 @@ import (
 // ending in " +x" is written executable, the suffix is not part of the path.
 func newRepo(t *testing.T, files map[string]string) string {
 	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not found")
+	}
 	dir := t.TempDir()
 	git(t, dir, "init", "-q", "-b", "main")
 	git(t, dir, "config", "user.name", "Test")
@@ -78,12 +81,31 @@ type fakeRunner struct {
 	handle    func(line string) (fakeResponse, bool)
 	calls     []string
 	dirs      []string
+	clean     []bool // call ran in the reduced environment
+	env       []string
+	reduced   bool
+}
+
+func (f *fakeRunner) WithEnv(env []string) Runner {
+	return &envRunner{f, env}
+}
+
+type envRunner struct {
+	*fakeRunner
+	vars []string
+}
+
+func (r *envRunner) Run(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
+	r.env, r.reduced = r.vars, true
+	defer func() { r.reduced = false }()
+	return r.fakeRunner.Run(ctx, dir, name, args...)
 }
 
 func (f *fakeRunner) Run(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
 	line := strings.Join(append([]string{name}, args...), " ")
 	f.calls = append(f.calls, line)
 	f.dirs = append(f.dirs, dir)
+	f.clean = append(f.clean, f.reduced)
 	if r, ok := f.responses[line]; ok {
 		return []byte(r.out), r.err
 	}

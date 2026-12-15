@@ -12,15 +12,21 @@ import (
 type Runner interface {
 	Run(ctx context.Context, dir string, name string, args ...string) ([]byte, error)
 	LookPath(name string) error
+	// WithEnv returns a runner whose commands see only these variables.
+	WithEnv(env []string) Runner
 }
 
-type ExecRunner struct{}
+// ExecRunner inherits the environment unless Env is set.
+type ExecRunner struct{ Env []string }
+
+func (ExecRunner) WithEnv(env []string) Runner { return ExecRunner{Env: env} }
 
 // Run returns stdout. On a non-zero exit the error wraps *exec.ExitError and
 // carries the first lines of stderr.
-func (ExecRunner) Run(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
+func (r ExecRunner) Run(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
+	cmd.Env = r.Env
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()

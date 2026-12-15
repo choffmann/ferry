@@ -65,6 +65,11 @@ func checkCompose(e *Env) []Result {
 	return append(results, mig)
 }
 
+var (
+	justAlias  = regexp.MustCompile(`^\s*alias\s+([A-Za-z_][A-Za-z0-9_-]*)\s*:=`)
+	justImport = regexp.MustCompile(`^\s*(import|mod)\??\s`)
+)
+
 var justTarget = regexp.MustCompile(`^@?([A-Za-z_][A-Za-z0-9_-]*)\b[^:]*:`)
 
 func checkJustfile(e *Env) []Result {
@@ -79,16 +84,26 @@ func checkJustfile(e *Env) []Result {
 	if name == "" {
 		return []Result{{Block: Block5, Status: Fail, Title: title, Detail: "no justfile"}}
 	}
+	src, _ := e.readFile(name)
 	have := map[string]bool{}
+	imports := false
+	for _, line := range strings.Split(string(src), "\n") {
+		// just --summary leaves aliases out.
+		if m := justAlias.FindStringSubmatch(line); m != nil {
+			have[m[1]] = true
+		}
+		imports = imports || justImport.MatchString(line)
+	}
+	summary := false
 	if e.Run.LookPath("just") == nil {
 		if out, err := e.Run.Run(e.Ctx, e.Dir, "just", "--summary"); err == nil {
+			summary = true
 			for _, t := range strings.Fields(string(out)) {
 				have[t] = true
 			}
 		}
 	}
-	if len(have) == 0 {
-		src, _ := e.readFile(name)
+	if !summary {
 		for _, line := range strings.Split(string(src), "\n") {
 			if strings.Contains(line, ":=") {
 				continue
@@ -103,6 +118,9 @@ func checkJustfile(e *Env) []Result {
 		if !have[t] {
 			missing = append(missing, t)
 		}
+	}
+	if len(missing) > 0 && !summary && imports {
+		return []Result{{Block: Block5, Status: Skip, Title: title, Detail: "just not found, and the justfile imports other files"}}
 	}
 	if len(missing) > 0 {
 		return []Result{{Block: Block5, Status: Fail, Title: title, Detail: "missing: " + strings.Join(missing, ", ")}}

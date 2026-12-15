@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"strings"
 )
 
 type Status int
@@ -118,10 +119,12 @@ func Audit(ctx context.Context, opts Options, out io.Writer) int {
 	if opts.Runner == nil {
 		opts.Runner = ExecRunner{}
 	}
-	if _, err := opts.Runner.Run(ctx, dir, "git", "rev-parse", "--git-dir"); err != nil {
+	root, err := opts.Runner.Run(ctx, dir, "git", "rev-parse", "--show-toplevel")
+	if err != nil {
 		fmt.Fprintf(out, "error: %s is not a git repository\n", dir)
 		return 2
 	}
+	dir = filepath.FromSlash(strings.TrimSpace(string(root)))
 	env := &Env{Ctx: ctx, Dir: dir, Run: opts.Runner, Live: opts.Live}
 
 	var results []Result

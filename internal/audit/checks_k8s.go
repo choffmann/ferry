@@ -181,6 +181,10 @@ func (e *Env) lintResult() Result {
 		r.Status, r.Detail = Skip, "helm not found"
 		return r
 	}
+	if e.chartNeedsDownload() {
+		r.Status, r.Detail = Skip, chartDownload
+		return r
+	}
 	var lines []string
 	for _, env := range []string{"dev", "prod"} {
 		values := "helm/values-" + env + ".yaml"
@@ -295,6 +299,9 @@ func probesResult(objs []object) Result {
 // urlPassword finds user:password@ unless the password is a $(VAR) reference.
 var urlPassword = regexp.MustCompile(`://[^:/@\s]+:[^@$\s]+@`)
 
+// Settings about a secret, not the secret.
+var secretSetting = regexp.MustCompile(`(?i)_(file|path|ttl|name|length|expiry)$`)
+
 func isLiteralSecret(name, value string) bool {
 	if value == "" {
 		return false
@@ -302,7 +309,7 @@ func isLiteralSecret(name, value string) bool {
 	if urlPassword.MatchString(value) {
 		return true
 	}
-	return secretName.MatchString(name) && !strings.HasSuffix(strings.ToUpper(name), "_FILE") && !strings.Contains(value, "$")
+	return secretName.MatchString(name) && !secretSetting.MatchString(name) && !strings.Contains(value, "$")
 }
 
 func literalsResult(objs []object) Result {

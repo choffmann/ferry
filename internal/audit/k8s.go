@@ -184,6 +184,18 @@ func (e *Env) chosenPath() (deployPath, string) {
 	return pathUnknown, "argocd/ and justfile name neither or both"
 }
 
+const chartDownload = "chart dependencies are not downloaded, run helm dependency build helm/ferry"
+
+func (e *Env) chartNeedsDownload() bool {
+	src, _ := e.readFile("helm/ferry/Chart.yaml")
+	objs, _ := parseObjects(src)
+	if len(objs) == 0 || e.isDir("helm/ferry/charts") {
+		return false
+	}
+	deps, _ := objs[0]["dependencies"].([]any)
+	return len(deps) > 0
+}
+
 // render returns the manifests of one environment. The string is a reason to
 // skip, the error a reason to fail.
 func (e *Env) render(p deployPath, env string) ([]object, string, error) {
@@ -194,10 +206,14 @@ func (e *Env) render(p deployPath, env string) ([]object, string, error) {
 	if e.Run.LookPath(tool) != nil {
 		return nil, tool + " not found", nil
 	}
+	if p == pathHelm && e.chartNeedsDownload() {
+		return nil, chartDownload, nil
+	}
 	out, err := e.Run.Run(e.Ctx, e.Dir, tool, args...)
 	if err != nil {
-		if strings.Contains(err.Error(), "missing in charts/") {
-			return nil, "chart dependencies are not downloaded, run helm dependency build helm/ferry", nil
+		if strings.Contains(err.Error(), "literal source") {
+			// The message quotes the literal, which is a secret.
+			return nil, "", fmt.Errorf("%s: a secretGenerator or configMapGenerator literal is not key=value", env)
 		}
 		return nil, "", fmt.Errorf("%s: %s", env, firstLine(err))
 	}

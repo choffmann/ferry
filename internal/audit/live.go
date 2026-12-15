@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -27,8 +28,9 @@ const (
 	liveBooking = "live: a booking is confirmed"
 	livePersist = "live: bookings survive down and up"
 
-	maxImageBytes  = 100_000_000
-	cleanupTimeout = 2 * time.Minute
+	maxImageBytes   = 100_000_000
+	cleanupTimeout  = 2 * time.Minute
+	cleanupAttempts = 5
 )
 
 var liveSteps = []Result{
@@ -50,6 +52,7 @@ type liveConfig struct {
 	Poll           time.Duration
 	Project        string
 	PortFree       func(port int) bool
+	Settle         time.Duration // pause before looking for leftovers
 }
 
 func defaultLiveConfig() liveConfig {
@@ -59,7 +62,7 @@ func defaultLiveConfig() liveConfig {
 		BaseURL: "http://localhost:8080", Port: 8080,
 		HealthTimeout: 120 * time.Second, ConfirmTimeout: 30 * time.Second, Poll: time.Second,
 		Project:  "ferry-audit-" + hex.EncodeToString(suffix),
-		PortFree: portFree,
+		PortFree: portFree, Settle: time.Second,
 	}
 }
 
@@ -89,6 +92,7 @@ func checkLive(e *Env) []Result {
 type liveRun struct {
 	e       *Env
 	cfg     liveConfig
+	run     Runner // docker, without the variables of the calling shell
 	client  *http.Client
 	clone   string
 	compose string // the isolated compose file
@@ -118,8 +122,8 @@ func (l *liveRun) finish(reason string) []Result {
 }
 
 func runLive(e *Env, cfg liveConfig) []Result {
-	l := &liveRun{e: e, cfg: cfg, client: &http.Client{Timeout: 5 * time.Second}}
-	reason := l.run()
+	l := &liveRun{e: e, cfg: cfg, run: e.Run.WithEnv(dockerEnv(os.Environ())), client: &http.Client{Timeout: 5 * time.Second}}
+	reason := l.execute()
 	if e.Ctx.Err() != nil {
 		reason = "interrupted"
 	}
@@ -128,17 +132,20 @@ func runLive(e *Env, cfg liveConfig) []Result {
 
 func (l *liveRun) docker(ctx context.Context, args ...string) ([]byte, error) {
 	base := []string{"compose", "-p", l.cfg.Project, "-f", l.compose}
-	return l.e.Run.Run(ctx, l.clone, "docker", append(base, args...)...)
+	return l.run.Run(ctx, l.clone, "docker", append(base, args...)...)
 }
 
 // run returns why the remaining steps did not happen.
-func (l *liveRun) run() string {
+func (l *liveRun) execute() string {
 	e := l.e
 	if e.Run.LookPath("docker") != nil {
 		return "docker not found"
 	}
 	if _, err := e.Run.Run(e.Ctx, e.Dir, "docker", "info", "--format", "{{.ServerVersion}}"); err != nil {
 		return "the docker daemon does not answer"
+	}
+	if _, err := e.Run.Run(e.Ctx, e.Dir, "docker", "compose", "version"); err != nil {
+		return "docker compose not found"
 	}
 	cf, err := e.compose()
 	if err != nil || cf == nil {
@@ -160,7 +167,12 @@ func (l *liveRun) run() string {
 	if err != nil {
 		return err.Error()
 	}
-	defer os.RemoveAll(tmp)
+	defer func() {
+		if err := os.RemoveAll(tmp); err != nil {
+			l.extra = append(l.extra, Result{Block: Block5, Status: Info,
+				Title: "live: a container left files behind that need root to delete: " + tmp})
+		}
+	}()
 	// Compose resolves symlinks in paths, macOS has one in its temp directory.
 	if real, err := filepath.EvalSymlinks(tmp); err == nil {
 		tmp = real
@@ -171,7 +183,7 @@ func (l *liveRun) run() string {
 	}
 
 	meta := buildMeta{commit: strings.TrimSpace(string(head)), version: "audit", time: time.Now().UTC().Format(time.RFC3339)}
-	certain, reason := l.prepareEnv(cf, tmp, meta)
+	reason := l.prepareEnv(cf, tmp, meta)
 	if reason != "" {
 		return reason
 	}
@@ -179,26 +191,23 @@ func (l *liveRun) run() string {
 	if reason != "" {
 		return reason
 	}
-	return l.probe(st, meta, certain)
+	return l.probe(st, meta)
 }
 
 // The upstream README mentions .envrc, which is something else.
 var mentionsDotEnv = regexp.MustCompile(`\.env([^a-zA-Z]|$)`)
 
-// prepareEnv provides the .env a stranger would create. It reports false when
-// values had to be invented, a failing stack proves nothing then.
-func (l *liveRun) prepareEnv(cf *composeFile, tmp string, meta buildMeta) (certain bool, reason string) {
+// prepareEnv provides the .env a stranger would create from the example.
+func (l *liveRun) prepareEnv(cf *composeFile, tmp string, meta buildMeta) string {
 	src, _ := os.ReadFile(filepath.Join(l.clone, cf.Path))
-	var buildEnv, needed []string
-	all, unset := composeVars(string(src))
-	for _, name := range all {
+	var buildEnv, needed, blank []string
+	for name, use := range composeVars(src) {
 		if v, ok := meta.guess(name); ok {
 			buildEnv = append(buildEnv, name+"="+v)
-		}
-	}
-	for _, name := range unset {
-		if _, ok := meta.guess(name); !ok {
+		} else if use == varRequired || (use == varBlank && fillable.MatchString(name)) {
 			needed = append(needed, name)
+		} else if use == varBlank {
+			blank = append(blank, name)
 		}
 	}
 	dbHost := ""
@@ -213,31 +222,42 @@ func (l *liveRun) prepareEnv(cf *composeFile, tmp string, meta buildMeta) (certa
 			}
 		}
 	}
+	sort.Strings(needed)
+	sort.Strings(blank)
 	if err := os.WriteFile(filepath.Join(tmp, "build.env"), []byte(strings.Join(buildEnv, "\n")+"\n"), 0o600); err != nil {
-		return false, err.Error()
+		return err.Error()
 	}
 
 	dotEnv := filepath.Join(l.clone, ".env")
-	if _, err := os.Stat(dotEnv); err == nil || len(needed) == 0 {
+	if _, err := os.Stat(dotEnv); err == nil {
 		l.set(liveEnv, OK, "")
-		return true, ""
+		return ""
 	}
+	readme, _ := os.ReadFile(filepath.Join(l.clone, "README.md"))
+	documented := mentionsDotEnv.Match(readme)
 	example, err := os.ReadFile(filepath.Join(l.clone, ".env.example"))
-	if err != nil {
+	switch {
+	case err == nil:
+		content, _ := fillEnv(string(example), dbHost)
+		if err := os.WriteFile(dotEnv, []byte(content), 0o600); err != nil {
+			return err.Error()
+		}
+		if len(needed) > 0 && !documented {
+			l.set(liveEnv, Warn, "a stranger has to copy .env.example to .env, README.md does not say so")
+			return ""
+		}
+	case len(needed) > 0 && documented:
+		l.set(liveEnv, Warn, "compose needs "+strings.Join(needed, ", ")+", an .env.example would save a stranger from writing .env by hand")
+		return "not started: " + liveEnv
+	case len(needed) > 0:
 		l.set(liveEnv, Fail, "compose needs "+strings.Join(needed, ", ")+", and there is no .env.example")
-		return false, "not started: " + liveEnv
+		return "not started: " + liveEnv
+	case len(blank) > 0:
+		l.set(liveEnv, Warn, "no value for "+strings.Join(blank, ", ")+", and there is no .env.example")
+		return ""
 	}
-	content, filled := fillEnv(string(example), dbHost)
-	if err := os.WriteFile(dotEnv, []byte(content), 0o600); err != nil {
-		return false, err.Error()
-	}
-	readme, _ := l.e.readFile("README.md")
-	if mentionsDotEnv.Match(readme) {
-		l.set(liveEnv, OK, "")
-	} else {
-		l.set(liveEnv, Warn, "a stranger has to copy .env.example to .env, README.md does not say so")
-	}
-	return !filled, ""
+	l.set(liveEnv, OK, "")
+	return ""
 }
 
 func (l *liveRun) prepareStack(tmp string, meta buildMeta) (*stack, string) {
@@ -246,14 +266,14 @@ func (l *liveRun) prepareStack(tmp string, meta buildMeta) (*stack, string) {
 		args = append(args, "--env-file", ".env")
 	}
 	args = append(args, "--env-file", filepath.Join(tmp, "build.env"), "config", "--format", "json")
-	raw, err := l.e.Run.Run(l.e.Ctx, l.clone, "docker", args...)
+	raw, err := l.run.Run(l.e.Ctx, l.clone, "docker", args...)
 	if err != nil {
-		l.set(liveUp, Warn, "docker compose config: "+lastLine(err))
+		l.set(liveUp, Warn, "docker compose config: "+firstError(err))
 		return nil, "not started: " + liveUp
 	}
 	dockerfile, _ := os.ReadFile(filepath.Join(l.clone, "Dockerfile"))
 	st, err := isolate(raw, l.cfg.Project, l.clone, l.cfg.Port, meta, stageBuilds(string(dockerfile), l.clone, meta))
-	if errors.Is(err, errForeignMount) {
+	if errors.Is(err, errForeign) {
 		return nil, err.Error()
 	}
 	if err != nil {
@@ -272,17 +292,13 @@ func (l *liveRun) prepareStack(tmp string, meta buildMeta) (*stack, string) {
 }
 
 // Trouble of the machine, not of the repository.
-var environmentTrouble = regexp.MustCompile(`(?i)toomanyrequests|no such host|i/o timeout|TLS handshake|network is unreachable|no space left`)
+var environmentTrouble = regexp.MustCompile(`(?i)toomanyrequests|no such host|i/o timeout|TLS handshake|network is unreachable|no space left|server misbehaving|temporary failure in name resolution|connection (refused|reset)|Client\.Timeout|Pool overlaps|address pools`)
 
 // Images that a just recipe builds beforehand are unknown to compose.
 var missingImage = regexp.MustCompile(`(?i)pull access denied|repository does not exist|manifest unknown|No such image`)
 
-func (l *liveRun) probe(st *stack, meta buildMeta, certain bool) string {
+func (l *liveRun) probe(st *stack, meta buildMeta) string {
 	ctx := l.e.Ctx
-	failed := Fail
-	if !certain {
-		failed = Warn
-	}
 	defer l.cleanup()
 
 	if _, err := l.docker(ctx, "up", "-d", "--build"); err != nil {
@@ -296,7 +312,13 @@ func (l *liveRun) probe(st *stack, meta buildMeta, certain bool) string {
 			l.set(liveUp, Warn, lastLine(err)+"\nthe audit only builds services with a build section in the compose file")
 			return "failed before: " + liveUp
 		}
-		l.set(liveUp, failed, lastLine(err))
+		// Only a broken build is certain. A stack that does not come up may
+		// need a file or a value that just or the README provide.
+		status := Warn
+		if strings.Contains(err.Error(), "failed to solve") {
+			status = Fail
+		}
+		l.set(liveUp, status, lastLine(err))
 		return "failed before: " + liveUp
 	}
 	l.set(liveUp, OK, "")
@@ -310,7 +332,7 @@ func (l *liveRun) probe(st *stack, meta buildMeta, certain bool) string {
 		if ctx.Err() != nil {
 			return "interrupted"
 		}
-		l.set(liveHealth, failed, fmt.Sprintf("no 200 within %s\n%s", l.cfg.HealthTimeout, l.states()))
+		l.set(liveHealth, Warn, fmt.Sprintf("no 200 within %s\n%s", l.cfg.HealthTimeout, l.states()))
 		return "failed before: " + liveHealth
 	}
 	l.set(liveHealth, OK, "")
@@ -490,13 +512,62 @@ func (l *liveRun) states() string {
 }
 
 // cleanup must also run after Ctrl-C, so it does not inherit the cancellation.
+// After a failed up the daemon may still be creating containers while down
+// runs, hence the second look.
 func (l *liveRun) cleanup() {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(l.e.Ctx), cleanupTimeout)
 	defer cancel()
-	if _, err := l.docker(ctx, "down", "-v", "--rmi", "local", "--remove-orphans"); err != nil {
-		l.extra = append(l.extra, Result{Block: Block5, Status: Warn, Title: "live: the temporary stack is removed",
-			Detail: fmt.Sprintf("%s\ndocker compose -p %s down -v", lastLine(err), l.cfg.Project)})
+	var err error
+	for range cleanupAttempts {
+		_, err = l.docker(ctx, "down", "-v", "--rmi", "local", "--remove-orphans")
+		time.Sleep(l.cfg.Settle)
+		if err == nil && !l.leftovers(ctx) {
+			return
+		}
 	}
+	detail := fmt.Sprintf("docker compose -p %s down -v", l.cfg.Project)
+	if err != nil {
+		detail = lastLine(err) + "\n" + detail
+	}
+	l.extra = append(l.extra, Result{Block: Block5, Status: Warn, Title: "live: the temporary stack is removed", Detail: detail})
+}
+
+func (l *liveRun) leftovers(ctx context.Context) bool {
+	filter := "label=com.docker.compose.project=" + l.cfg.Project
+	for _, args := range [][]string{{"ps", "-aq"}, {"volume", "ls", "-q"}, {"network", "ls", "-q"}} {
+		out, err := l.run.Run(ctx, l.clone, "docker", append(args, "--filter", filter)...)
+		if err != nil || strings.TrimSpace(string(out)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// Compose prefers shell variables over .env. An exported DATABASE_URL would
+// send the migration to a real database.
+var dockerEnvName = regexp.MustCompile(`(?i)^(PATH|HOME|USER|LOGNAME|SHELL|TERM|LANG|LC_.*|TMPDIR|TMP|TEMP|XDG_.*|DOCKER_.*|BUILDKIT_.*|BUILDX_.*|SSH_AUTH_SOCK|DBUS_SESSION_BUS_ADDRESS|(HTTP|HTTPS|NO|ALL)_PROXY|WSL.*|SYSTEMROOT|SYSTEMDRIVE|COMSPEC|PATHEXT|USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAM.*)$`)
+
+func dockerEnv(environ []string) []string {
+	out := []string{}
+	for _, kv := range environ {
+		if name, _, _ := strings.Cut(kv, "="); dockerEnvName.MatchString(name) {
+			out = append(out, kv)
+		}
+	}
+	return out
+}
+
+// firstError skips compose warnings. The lines after the first may quote values.
+func firstError(err error) string {
+	var re *runError
+	if errors.As(err, &re) {
+		for _, line := range strings.Split(re.stderr, "\n") {
+			if line = strings.TrimSpace(line); line != "" && !strings.Contains(line, "level=warning") {
+				return line
+			}
+		}
+	}
+	return firstLine(err)
 }
 
 // lastLine suits docker, which prints progress before the actual error.

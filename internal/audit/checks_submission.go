@@ -7,6 +7,8 @@ import (
 
 type release struct{ tag, commit, subject string }
 
+const upstreamAuthor = "Cedrik Hoffmann"
+
 // upstreamReleases, newest first. Comparing against commits instead of tags
 // works without fetching upstream. The first entry is the one teams need.
 var upstreamReleases = []release{
@@ -68,9 +70,10 @@ func (e *Env) gitHistory() []Result {
 			newest = r
 			break
 		}
-		if sha := e.rebased(r); sha != "" {
-			newest = r
-			newest.commit = sha
+		if e.rewritten(r) {
+			// The commit carrying the subject may be a squash by a student,
+			// so it says nothing about who wrote what before it.
+			newest = release{tag: r.tag}
 			break
 		}
 	}
@@ -83,7 +86,7 @@ func (e *Env) gitHistory() []Result {
 		}
 	}
 
-	keys := e.historyResult(titleKeys, "-G"+privateKeyRegex)
+	keys := e.historyResult(titleKeys, "-G"+privateKeyRegex, "--", ".", ":(exclude,glob)**/*.md")
 	state := e.historyResult(titleStateEnv, "--diff-filter=A", "--",
 		":(glob)**/.env", ":(glob)**/terraform.tfstate*", ":(glob)**/id_ops")
 
@@ -138,29 +141,22 @@ func (e *Env) historyHits(filter ...string) ([]string, error) {
 	return hits, nil
 }
 
-// rebased finds a release whose commits were rewritten on the way into the
+// rewritten finds a release that was rebased or squashed on the way into the
 // team repository: the ids differ, the content is there.
-func (e *Env) rebased(r release) string {
+func (e *Env) rewritten(r release) bool {
 	if r.subject == "" {
-		return ""
+		return false
 	}
 	out, err := e.Run.Run(e.Ctx, e.Dir, "git", "log", "-1", "--format=%H", "--fixed-strings", "--grep="+r.subject, "HEAD")
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
+	return err == nil && len(out) > 0
 }
 
 // authors leaves out the upstream history and its author, who would lead the
 // list otherwise.
 func (e *Env) authors(upstream string) string {
 	args := []string{"shortlog", "-sn", "--no-merges", "HEAD"}
-	lecturer := ""
 	if upstream != "" {
 		args = append(args, "^"+upstream)
-		if out, err := e.Run.Run(e.Ctx, e.Dir, "git", "log", "-1", "--format=%an", upstream); err == nil {
-			lecturer = strings.TrimSpace(string(out))
-		}
 	}
 	out, err := e.Run.Run(e.Ctx, e.Dir, "git", args...)
 	if err != nil {
@@ -168,7 +164,7 @@ func (e *Env) authors(upstream string) string {
 	}
 	var parts []string
 	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-		if n, name, ok := strings.Cut(strings.TrimSpace(line), "\t"); ok && name != lecturer {
+		if n, name, ok := strings.Cut(strings.TrimSpace(line), "\t"); ok && name != upstreamAuthor {
 			parts = append(parts, name+" "+n)
 		}
 	}

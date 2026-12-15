@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+
+	"go.yaml.in/yaml/v3"
 )
 
 var (
@@ -17,7 +20,7 @@ var (
 	versionVar = regexp.MustCompile(`(?i)^((app|ferry|build)_)?version$|^(image_)?tag$`)
 	fillable   = regexp.MustCompile(`(?i)password|token|secret|user|_db$|_name$|database$`)
 
-	composeVar = regexp.MustCompile(`\$\$|\$\{([A-Za-z_]\w*)(?::?-([^}]+))?[^}]*\}|\$([A-Za-z_]\w*)`)
+	composeVar = regexp.MustCompile(`\$\$|\$\{([A-Za-z_]\w*)(:?[-?+])?[^}]*\}|\$([A-Za-z_]\w*)`)
 )
 
 type buildMeta struct{ commit, version, time string }
@@ -35,26 +38,43 @@ func (m buildMeta) guess(name string) (string, bool) {
 	return "", false
 }
 
-// composeVars lists all variables and those that end up empty when unset.
-func composeVars(src string) (all, needed []string) {
-	hasDefault := map[string]bool{}
-	for _, m := range composeVar.FindAllStringSubmatch(src, -1) {
-		name := m[1] + m[3]
-		if name == "" {
-			continue
-		}
-		known, seen := hasDefault[name]
-		hasDefault[name] = m[2] != "" && (known || !seen)
+type varUse int
+
+const (
+	varOptional varUse = iota // has a default, even an empty one
+	varBlank                  // compose warns and continues with nothing
+	varRequired               // compose refuses to start
+)
+
+// composeVars reads the values only, a comment may mention any variable.
+func composeVars(src []byte) map[string]varUse {
+	vars := map[string]varUse{}
+	var doc yaml.Node
+	if yaml.Unmarshal(src, &doc) != nil {
+		return vars
 	}
-	for name, ok := range hasDefault {
-		all = append(all, name)
-		if !ok {
-			needed = append(needed, name)
+	var walk func(n *yaml.Node)
+	walk = func(n *yaml.Node) {
+		if n.Kind == yaml.ScalarNode {
+			for _, m := range composeVar.FindAllStringSubmatch(n.Value, -1) {
+				name, use := m[1]+m[3], varBlank
+				switch strings.TrimPrefix(m[2], ":") {
+				case "-", "+":
+					use = varOptional
+				case "?":
+					use = varRequired
+				}
+				if name != "" {
+					vars[name] = max(vars[name], use)
+				}
+			}
+		}
+		for _, c := range n.Content {
+			walk(c)
 		}
 	}
-	sort.Strings(all)
-	sort.Strings(needed)
-	return all, needed
+	walk(&doc)
+	return vars
 }
 
 const inventedValue = "ferryaudit"
@@ -133,7 +153,50 @@ type stack struct {
 	publishes bool
 }
 
-var errForeignMount = errors.New("the stack mounts a host path outside the repository")
+var errForeign = errors.New("the live checks stay away from this stack, it reaches outside its own project")
+
+// foreignRef returns the setting that ties a service to something the audit
+// did not create.
+func foreignRef(s map[string]any) string {
+	if s["provider"] != nil {
+		return "provider"
+	}
+	if list, ok := s["external_links"].([]any); ok && len(list) > 0 {
+		return "external_links"
+	}
+	for _, key := range []string{"network_mode", "pid", "ipc"} {
+		if v := str(s[key]); v == "host" || strings.HasPrefix(v, "container:") {
+			return key + ": " + v
+		}
+	}
+	for _, v := range stringList(s["volumes_from"]) {
+		if strings.HasPrefix(v, "container:") {
+			return "volumes_from: " + v
+		}
+	}
+	return ""
+}
+
+// insideClone resolves symlinks, also for a path that docker has yet to create.
+func insideClone(clone, source string) bool {
+	if real, err := filepath.EvalSymlinks(clone); err == nil {
+		clone = real
+	}
+	rest := ""
+	for p := filepath.Clean(source); ; p = filepath.Dir(p) {
+		if real, err := filepath.EvalSymlinks(p); err == nil {
+			source = filepath.Join(real, rest)
+			break
+		}
+		// A dangling link leads somewhere docker would create.
+		if _, err := os.Lstat(p); err == nil || p == filepath.Dir(p) {
+			return false
+		}
+		rest = filepath.Join(filepath.Base(p), rest)
+	}
+	rel, err := filepath.Rel(clone, source)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
 
 // isolate rewrites a resolved compose config so nothing in it can reach the
 // team's own containers, volumes, networks or image tags. A fixed volume name
@@ -147,13 +210,12 @@ func isolate(raw []byte, project, clone string, port int, meta buildMeta, stages
 		return nil, fmt.Errorf("docker compose config: %v", err)
 	}
 	cfg["name"] = project
+	// Plain volumes and networks: names, drivers and their options can all
+	// point at existing data or address ranges.
 	for _, kind := range []string{"volumes", "networks"} {
 		entries, _ := cfg[kind].(map[string]any)
-		for _, v := range entries {
-			if m, ok := v.(map[string]any); ok {
-				delete(m, "name")
-				delete(m, "external")
-			}
+		for name := range entries {
+			entries[name] = map[string]any{}
 		}
 	}
 
@@ -169,6 +231,8 @@ func isolate(raw []byte, project, clone string, port int, meta buildMeta, stages
 		s, _ := services[n].(map[string]any)
 		if b, ok := s["build"].(map[string]any); ok {
 			fillArgs(b, meta)
+			delete(b, "tags")
+			delete(b, "cache_to")
 			if img := str(s["image"]); img != "" {
 				buildOf[img] = b
 			}
@@ -179,7 +243,17 @@ func isolate(raw []byte, project, clone string, port int, meta buildMeta, stages
 	seen := map[string]bool{}
 	for _, n := range names {
 		s, _ := services[n].(map[string]any)
+		if ref := foreignRef(s); ref != "" {
+			return nil, fmt.Errorf("%w: service %s, %s", errForeign, n, ref)
+		}
 		delete(s, "container_name")
+		attached, _ := s["networks"].(map[string]any)
+		for _, v := range attached {
+			if m, ok := v.(map[string]any); ok {
+				delete(m, "ipv4_address")
+				delete(m, "ipv6_address")
+			}
+		}
 		if s["build"] == nil {
 			if b, ok := buildOf[str(s["image"])]; ok {
 				s["build"] = b
@@ -191,7 +265,7 @@ func isolate(raw []byte, project, clone string, port int, meta buildMeta, stages
 			delete(s, "image")
 			delete(s, "pull_policy")
 			key, _ := json.Marshal(s["build"])
-			if !seen[string(key)] {
+			if !seen[string(key)] && isRootDockerfile(s["build"], clone) {
 				seen[string(key)] = true
 				st.built = append(st.built, n)
 				st.users[n] = str(s["user"])
@@ -214,15 +288,19 @@ func isolate(raw []byte, project, clone string, port int, meta buildMeta, stages
 		mounts, _ := s["volumes"].([]any)
 		for _, m := range mounts {
 			source := str(at(m, "source"))
-			if str(at(m, "type")) != "bind" {
-				continue
-			}
-			if rel, err := filepath.Rel(clone, source); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-				return nil, fmt.Errorf("%w: service %s, %s", errForeignMount, n, source)
+			if str(at(m, "type")) == "bind" && !insideClone(clone, source) {
+				return nil, fmt.Errorf("%w: service %s mounts %s", errForeign, n, source)
 			}
 		}
 	}
 	return st, nil
+}
+
+// A database image with its own Dockerfile may be large and start as root.
+func isRootDockerfile(build any, clone string) bool {
+	file := str(at(build, "dockerfile"))
+	context := str(at(build, "context"))
+	return (file == "" || file == "Dockerfile") && filepath.Clean(context) == filepath.Clean(clone)
 }
 
 func fillArgs(build map[string]any, meta buildMeta) {

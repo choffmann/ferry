@@ -83,7 +83,7 @@ func parseCompose(name string, src []byte) (*composeFile, error) {
 				case string:
 					s.EnvFiles = append(s.EnvFiles, v)
 				case map[string]any:
-					if p, ok := v["path"].(string); ok {
+					if p, ok := v["path"].(string); ok && v["required"] != false {
 						s.EnvFiles = append(s.EnvFiles, p)
 					}
 				}

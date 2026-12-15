@@ -90,7 +90,7 @@ func TestComposeMigrationGate(t *testing.T) {
 	}
 }
 
-const goodJustfile = "default:\n\tjust --list\n\nversion := `git rev-parse HEAD`\n\nup:\n\tdocker compose up -d\n\ntest:\n\tgo test ./...\n\nlint:\n\tgolangci-lint run\n\nlogs *args='':\n\tdocker compose logs {{args}}\n"
+const goodJustfile = "default:\n\tjust --list\n\nversion := `git rev-parse HEAD`\n\nup:\n\tdocker compose up -d\n\ntest:\n\tgo test ./...\n\nlogs *args='':\n\tdocker compose logs {{args}}\n"
 
 func TestJustfileTargetsByText(t *testing.T) {
 	dir := newRepo(t, map[string]string{"justfile": goodJustfile})
@@ -108,7 +108,7 @@ func TestJustfileTargetsByText(t *testing.T) {
 
 func TestJustfileTargetsBySummary(t *testing.T) {
 	dir := newRepo(t, map[string]string{"justfile": "whatever"})
-	run := &fakeRunner{responses: map[string]fakeResponse{"just --summary": {out: "default lint logs test up\n"}}}
+	run := &fakeRunner{responses: map[string]fakeResponse{"just --summary": {out: "default logs test up\n"}}}
 	r := checkJustfile(newEnv(t, dir, run))
 	if r[0].Status != OK {
 		t.Errorf("results = %+v", r)

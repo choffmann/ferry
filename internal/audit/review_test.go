@@ -208,7 +208,7 @@ func TestDockerfileTrailingDevStageIsNotJudged(t *testing.T) {
 func TestJustfileAliasesAndImports(t *testing.T) {
 	src := strings.Replace(goodJustfile, "logs *args='':", "log:", 1) + "\nalias logs := log\n"
 	dir := newRepo(t, map[string]string{"justfile": src})
-	summary := &fakeRunner{responses: map[string]fakeResponse{"just --summary": {out: "default lint log test up\n"}}}
+	summary := &fakeRunner{responses: map[string]fakeResponse{"just --summary": {out: "default log test up\n"}}}
 	for name, run := range map[string]Runner{"just": summary, "text": nil} {
 		if r := checkJustfile(newEnv(t, dir, run)); r[0].Status != OK {
 			t.Errorf("alias with %s: %+v", name, r)

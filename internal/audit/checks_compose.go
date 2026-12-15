@@ -73,7 +73,7 @@ var (
 var justTarget = regexp.MustCompile(`^@?([A-Za-z_][A-Za-z0-9_-]*)\b[^:]*:`)
 
 func checkJustfile(e *Env) []Result {
-	title := "justfile has the targets up, test, lint and logs"
+	title := "justfile has the targets up, test and logs"
 	name := ""
 	for _, n := range []string{"justfile", "Justfile", ".justfile"} {
 		if e.exists(n) {

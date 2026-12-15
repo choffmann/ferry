@@ -105,6 +105,7 @@ var catalog = []Check{
 	checkCluster,
 	checkArgo,
 	checkSubmission,
+	checkLive,
 	checkManual,
 }
 

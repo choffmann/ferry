@@ -26,6 +26,9 @@ func runAudit(ctx context.Context, args []string, stdout io.Writer) int {
 		fmt.Fprintf(os.Stderr, "audit: unexpected argument %q\n", fs.Arg(0))
 		return 2
 	}
+	if *live {
+		fmt.Fprintln(os.Stderr, "building and starting the stack in a temporary clone, this can take a few minutes")
+	}
 	return auditFunc(ctx, audit.Options{
 		Dir:     *dir,
 		Live:    *live,

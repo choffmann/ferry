@@ -75,6 +75,7 @@ type fakeResponse struct {
 type fakeRunner struct {
 	responses map[string]fakeResponse
 	missing   map[string]bool
+	handle    func(line string) (fakeResponse, bool)
 	calls     []string
 	dirs      []string
 }
@@ -85,6 +86,11 @@ func (f *fakeRunner) Run(ctx context.Context, dir, name string, args ...string) 
 	f.dirs = append(f.dirs, dir)
 	if r, ok := f.responses[line]; ok {
 		return []byte(r.out), r.err
+	}
+	if f.handle != nil {
+		if r, ok := f.handle(line); ok {
+			return []byte(r.out), r.err
+		}
 	}
 	if name == "git" {
 		return ExecRunner{}.Run(ctx, dir, name, args...)

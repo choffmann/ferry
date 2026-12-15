@@ -182,19 +182,31 @@ func (l *liveRun) run() string {
 	return l.probe(st, meta, certain)
 }
 
+// The upstream README mentions .envrc, which is something else.
+var mentionsDotEnv = regexp.MustCompile(`\.env([^a-zA-Z]|$)`)
+
 // prepareEnv provides the .env a stranger would create. It reports false when
 // values had to be invented, a failing stack proves nothing then.
 func (l *liveRun) prepareEnv(cf *composeFile, tmp string, meta buildMeta) (certain bool, reason string) {
 	src, _ := os.ReadFile(filepath.Join(l.clone, cf.Path))
 	var buildEnv, needed []string
-	for _, name := range composeVars(string(src)) {
+	all, unset := composeVars(string(src))
+	for _, name := range all {
 		if v, ok := meta.guess(name); ok {
 			buildEnv = append(buildEnv, name+"="+v)
-		} else {
+		}
+	}
+	for _, name := range unset {
+		if _, ok := meta.guess(name); !ok {
 			needed = append(needed, name)
 		}
 	}
-	for _, s := range cf.Services {
+	dbHost := ""
+	for _, n := range cf.sortedNames() {
+		s := cf.Services[n]
+		if strings.Contains(s.Image, "postgres") {
+			dbHost = n
+		}
 		for _, f := range s.EnvFiles {
 			if filepath.Base(f) == ".env" {
 				needed = append(needed, "env_file "+f)
@@ -215,12 +227,12 @@ func (l *liveRun) prepareEnv(cf *composeFile, tmp string, meta buildMeta) (certa
 		l.set(liveEnv, Fail, "compose needs "+strings.Join(needed, ", ")+", and there is no .env.example")
 		return false, "not started: " + liveEnv
 	}
-	content, filled := fillEnv(string(example))
+	content, filled := fillEnv(string(example), dbHost)
 	if err := os.WriteFile(dotEnv, []byte(content), 0o600); err != nil {
 		return false, err.Error()
 	}
 	readme, _ := l.e.readFile("README.md")
-	if strings.Contains(string(readme), ".env") {
+	if mentionsDotEnv.Match(readme) {
 		l.set(liveEnv, OK, "")
 	} else {
 		l.set(liveEnv, Warn, "a stranger has to copy .env.example to .env, README.md does not say so")
@@ -239,7 +251,8 @@ func (l *liveRun) prepareStack(tmp string, meta buildMeta) (*stack, string) {
 		l.set(liveUp, Warn, "docker compose config: "+lastLine(err))
 		return nil, "not started: " + liveUp
 	}
-	st, err := isolate(raw, l.cfg.Project, l.clone, l.cfg.Port, meta)
+	dockerfile, _ := os.ReadFile(filepath.Join(l.clone, "Dockerfile"))
+	st, err := isolate(raw, l.cfg.Project, l.clone, l.cfg.Port, meta, stageBuilds(string(dockerfile), l.clone, meta))
 	if errors.Is(err, errForeignMount) {
 		return nil, err.Error()
 	}
@@ -405,7 +418,7 @@ func (l *liveRun) book() string {
 	if confirmed {
 		l.set(liveBooking, OK, "")
 	} else if l.e.Ctx.Err() == nil {
-		l.set(liveBooking, Warn, fmt.Sprintf("booking is still %q after %s, do worker and payment service run?", booking.Status, l.cfg.ConfirmTimeout))
+		l.set(liveBooking, Warn, fmt.Sprintf("booking is still %q after %s, do worker and payment service run?\n%s", booking.Status, l.cfg.ConfirmTimeout, l.states()))
 	}
 	return booking.ID
 }

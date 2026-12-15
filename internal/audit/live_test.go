@@ -81,6 +81,7 @@ type liveFixture struct {
 	cfg      liveConfig
 	resolved string
 	inspect  string
+	ps       string
 	upErr    error
 	// compose file handed to `up`, and whether the clone had a .env by then
 	started map[string]any
@@ -131,6 +132,8 @@ func newLive(t *testing.T, files map[string]string) *liveFixture {
 				}
 			}
 			return fakeResponse{err: f.upErr}, true
+		case strings.Contains(line, " ps -a "):
+			return fakeResponse{out: f.ps}, true
 		case strings.Contains(line, "image inspect"):
 			return fakeResponse{out: f.inspect + "\n"}, true
 		}
@@ -373,6 +376,63 @@ func TestLiveMissingPrebuiltImageWarns(t *testing.T) {
 	f := newLive(t, map[string]string{".env.example": "ADMIN_TOKEN=dev\n"})
 	f.upErr = &runError{err: errors.New("exit status 1"), stderr: "Error response from daemon: pull access denied for payments, repository does not exist"}
 	if r := findResult(t, runLive(f.env, f.cfg), "stack starts"); r.Status != Warn || !strings.Contains(r.Detail, "build section") {
+		t.Errorf("result = %+v", r)
+	}
+}
+
+func TestComposeVars(t *testing.T) {
+	src := "a: ${COMMIT:-unknown}\nb: ${DATABASE_URL:-}\nc: ${TOKEN:?set it}\nd: $${ESCAPED}\ne: $PLAIN\nf: ${TOKEN}\n"
+	all, needed := composeVars(src)
+	if got := strings.Join(all, " "); got != "COMMIT DATABASE_URL PLAIN TOKEN" {
+		t.Errorf("all = %q", got)
+	}
+	if got := strings.Join(needed, " "); got != "DATABASE_URL PLAIN TOKEN" {
+		t.Errorf("needed = %q", got)
+	}
+}
+
+func TestFillEnvBuildsADatabaseURL(t *testing.T) {
+	got, filled := fillEnv("DATABASE_URL=\nPOSTGRES_USER=ferry\nPOSTGRES_PASSWORD=\nPOSTGRES_DB=\nTEST_DATABASE_URL=\nPORT=\n", "db")
+	if !filled || !strings.Contains(got, "\nPOSTGRES_PASSWORD=ferryaudit\n") ||
+		!strings.HasPrefix(got, "DATABASE_URL=postgres://ferry:ferryaudit@db:5432/ferryaudit?sslmode=disable\n") ||
+		!strings.Contains(got, "\nTEST_DATABASE_URL=\nPORT=\n") {
+		t.Errorf("filled = %v\n%s", filled, got)
+	}
+	if _, filled := fillEnv("ADMIN_TOKEN=dev\n", "db"); filled {
+		t.Error("nothing to fill, but reported as filled")
+	}
+}
+
+func TestLiveEnvrcIsNotEnv(t *testing.T) {
+	f := newLive(t, map[string]string{"README.md": "direnv reads .envrc"})
+	if r := findResult(t, runLive(f.env, f.cfg), "clean clone has"); r.Status != Warn {
+		t.Errorf("result = %+v", r)
+	}
+}
+
+// `just build` tags ferry:latest, compose only names the tag.
+func TestLiveBuildsPrebuiltImagesFromTheStageOfTheSameName(t *testing.T) {
+	f := newLive(t, map[string]string{"Dockerfile": "FROM golang:1.26 AS build\nARG VERSION=dev COMMIT=unknown\nARG BUILDTIME\nFROM scratch AS ferry\nUSER 1\n"})
+	f.resolved = `{"services":{"app":{"image":"ferry:latest","ports":[{"target":8080,"published":"8080"}]},"db":{"image":"postgres:17"}}}`
+	runLive(f.env, f.cfg)
+	app := at(f.started, "services", "app")
+	if at(app, "build", "target") != "ferry" || at(app, "build", "context") != f.clone || at(app, "image") != nil {
+		t.Errorf("app = %v", app)
+	}
+	if at(app, "build", "args", "COMMIT") != f.ferry.commit || at(app, "build", "args", "BUILDTIME") == nil {
+		t.Errorf("args = %v", at(app, "build", "args"))
+	}
+	if at(f.started, "services", "db", "image") != "postgres:17" {
+		t.Errorf("db changed: %v", f.started)
+	}
+}
+
+func TestLivePendingBookingShowsTheContainers(t *testing.T) {
+	f := newLive(t, nil)
+	f.ferry.gets = -1_000_000
+	f.ps = "worker: Exited (1) 3 seconds ago"
+	r := findResult(t, runLive(f.env, f.cfg), "booking is confirmed")
+	if r.Status != Warn || !strings.Contains(r.Detail, "worker: Exited (1)") {
 		t.Errorf("result = %+v", r)
 	}
 }

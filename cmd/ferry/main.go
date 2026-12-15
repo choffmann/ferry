@@ -17,6 +17,10 @@ func main() {
 		os.Exit(2)
 	}
 
+	if os.Args[1] == "audit" {
+		os.Exit(runAudit(ctx, os.Args[2:], os.Stdout))
+	}
+
 	var err error
 	switch os.Args[1] {
 	case "serve":
@@ -47,5 +51,6 @@ func usage() {
   migrate   applies the pending database migrations
   seed      writes the connections and the timetable
   load      generates load against a running instance
+  audit     checks a team repository against the lab criteria
 `)
 }

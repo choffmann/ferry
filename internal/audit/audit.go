@@ -101,7 +101,11 @@ var catalog = []Check{
 	checkStagesAndTargets,
 	checkWorkflows,
 	checkInfra,
+	checkK8s,
+	checkCluster,
+	checkArgo,
 	checkSubmission,
+	checkManual,
 }
 
 func Audit(ctx context.Context, opts Options, out io.Writer) int {

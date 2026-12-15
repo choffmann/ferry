@@ -2,6 +2,7 @@ package audit
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -159,36 +160,48 @@ func (c *composeFile) sortedNames() []string {
 	return names
 }
 
-func (c *composeFile) findService(command, namePart string) (composeService, bool) {
-	var hits []composeService
+var (
+	serveWord   = regexp.MustCompile(`\bserve\b`)
+	migrateWord = regexp.MustCompile(`\bmigrate\b`)
+)
+
+func (s composeService) commandLine() string {
+	return strings.Join(append(append([]string{}, s.Entrypoint...), s.Command...), " ")
+}
+
+// apiService finds the service that runs `serve`. Most images have it as
+// their default command, so the name is the fallback.
+func (c *composeFile) apiService() (composeService, bool) {
+	var byCommand, byName []composeService
 	for _, n := range c.sortedNames() {
 		s := c.Services[n]
-		if containsWord(s.Command, command) || containsWord(s.Entrypoint, command) {
-			hits = append(hits, s)
+		if serveWord.MatchString(s.commandLine()) {
+			byCommand = append(byCommand, s)
+		}
+		if s.commandLine() == "" && s.Build != nil && (strings.Contains(n, "api") || n == "app" || n == "ferry") {
+			byName = append(byName, s)
 		}
 	}
-	if len(hits) == 0 {
-		for _, n := range c.sortedNames() {
-			if strings.Contains(strings.ToLower(n), namePart) {
-				hits = append(hits, c.Services[n])
-			}
+	for _, hits := range [][]composeService{byCommand, byName} {
+		if len(hits) == 1 {
+			return hits[0], true
 		}
 	}
-	if len(hits) != 1 {
-		return composeService{}, false
+	return composeService{}, false
+}
+
+// waitsForMigration follows depends_on edges that wait for completion, so a
+// chain such as migrate, seed, api counts.
+func (c *composeFile) waitsForMigration(name string, seen map[string]bool) bool {
+	if seen[name] {
+		return false
 	}
-	return hits[0], true
-}
-
-func (c *composeFile) apiService() (composeService, bool) { return c.findService("serve", "api") }
-
-func (c *composeFile) migrateService() (composeService, bool) {
-	return c.findService("migrate", "migrat")
-}
-
-func containsWord(list []string, word string) bool {
-	for _, s := range list {
-		if s == word {
+	seen[name] = true
+	for dep, cond := range c.Services[name].DependsOn {
+		if cond != "service_completed_successfully" {
+			continue
+		}
+		if migrateWord.MatchString(c.Services[dep].commandLine()) || c.waitsForMigration(dep, seen) {
 			return true
 		}
 	}

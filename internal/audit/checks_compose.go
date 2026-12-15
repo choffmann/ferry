@@ -35,7 +35,7 @@ func checkCompose(e *Env) []Result {
 	var literals []string
 	for _, n := range cf.sortedNames() {
 		for k, v := range cf.Services[n].Environment {
-			if secretName.MatchString(k) && v != "" && !strings.Contains(v, "${") {
+			if isLiteralSecret(k, v) {
 				literals = append(literals, fmt.Sprintf("%s: service %s sets %s to a literal", cf.Path, n, k))
 			}
 		}
@@ -48,15 +48,19 @@ func checkCompose(e *Env) []Result {
 	results = append(results, lit)
 
 	mig := Result{Block: Block5, Status: OK, Title: titleMigration}
-	api, okAPI := cf.apiService()
-	m, okMig := cf.migrateService()
+	migrates := false
+	for _, svc := range cf.Services {
+		migrates = migrates || migrateWord.MatchString(svc.commandLine())
+	}
+	api, found := cf.apiService()
 	switch {
-	case !okAPI || !okMig:
+	case !migrates:
+		mig.Status, mig.Detail = Warn, "no service in "+cf.Path+" runs migrate"
+	case !found:
+		mig.Status, mig.Detail = Warn, "could not tell which service in "+cf.Path+" is the API"
+	case !migrateWord.MatchString(api.commandLine()) && !cf.waitsForMigration(api.Name, map[string]bool{}):
 		mig.Status = Warn
-		mig.Detail = "could not tell the API and the migration service apart in " + cf.Path
-	case api.DependsOn[m.Name] != "service_completed_successfully":
-		mig.Status = Warn
-		mig.Detail = fmt.Sprintf("service %s should depend on %s with condition: service_completed_successfully", api.Name, m.Name)
+		mig.Detail = fmt.Sprintf("service %s does not wait for the migration with condition: service_completed_successfully", api.Name)
 	}
 	return append(results, mig)
 }

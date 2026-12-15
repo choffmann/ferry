@@ -158,3 +158,24 @@ func TestComposeTargetsFeedRootCheck(t *testing.T) {
 		t.Errorf("api target without USER not caught: %+v", r)
 	}
 }
+
+func TestComposeMigrationGateVariants(t *testing.T) {
+	const gate = "\n    depends_on: { migrate: { condition: service_completed_successfully } }\n"
+	const viaSeed = "  seed:\n    command: seed" + gate +
+		"  app:\n    build: .\n    depends_on: { seed: { condition: service_completed_successfully } }\n"
+	cases := []struct {
+		name, src string
+		want      Status
+	}{
+		{"through seed, api without command", "services:\n  migrate: { command: migrate }\n" + viaSeed, OK},
+		{"api skips the gate", "services:\n  migrate: { command: migrate }\n  api:\n    command: serve\n  seed:\n    command: seed" + gate, Warn},
+		{"shell chain in one service", "services:\n  api:\n    command: [sh, -c, 'ferry migrate && ferry serve']\n", OK},
+		{"no migration at all", "services:\n  api: { command: serve }\n", Warn},
+	}
+	for _, c := range cases {
+		dir := newRepo(t, map[string]string{"compose.yaml": c.src})
+		if r := findResult(t, checkCompose(newEnv(t, dir, nil)), "migration finishes"); r.Status != c.want {
+			t.Errorf("%s: %+v", c.name, r)
+		}
+	}
+}

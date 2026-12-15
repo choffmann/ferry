@@ -69,7 +69,3 @@ func (e *Env) isDir(rel string) bool {
 	fi, err := os.Stat(filepath.Join(e.Dir, filepath.FromSlash(rel)))
 	return err == nil && fi.IsDir()
 }
-
-// composeTargets lists the build targets of the compose services. Task 3
-// replaces this with the parsed compose file.
-func (e *Env) composeTargets() []string { return nil }

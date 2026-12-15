@@ -76,6 +76,10 @@ type Env struct {
 	tracked    []trackedFile
 	trackedErr error
 	trackedOK  bool
+
+	composeFile   *composeFile
+	composeErr    error
+	composeLoaded bool
 }
 
 type Options struct {
@@ -89,6 +93,11 @@ type Options struct {
 var catalog = []Check{
 	checkWaitScript,
 	checkDockerfile,
+	checkCompose,
+	checkJustfile,
+	checkEnvFiles,
+	checkStagesAndTargets,
+	checkWorkflows,
 }
 
 func Audit(ctx context.Context, opts Options, out io.Writer) int {

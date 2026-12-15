@@ -114,7 +114,7 @@ func checkJustfile(e *Env) []Result {
 		}
 	}
 	var missing []string
-	for _, t := range []string{"up", "test", "lint", "logs"} {
+	for _, t := range []string{"up", "test", "logs"} {
 		if !have[t] {
 			missing = append(missing, t)
 		}

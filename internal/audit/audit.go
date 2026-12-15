@@ -80,6 +80,8 @@ type Env struct {
 	composeFile   *composeFile
 	composeErr    error
 	composeLoaded bool
+
+	upstreamCommit string // empty means releaseV051
 }
 
 type Options struct {
@@ -99,6 +101,7 @@ var catalog = []Check{
 	checkStagesAndTargets,
 	checkWorkflows,
 	checkInfra,
+	checkSubmission,
 }
 
 func Audit(ctx context.Context, opts Options, out io.Writer) int {

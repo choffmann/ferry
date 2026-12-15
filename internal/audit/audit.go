@@ -72,6 +72,10 @@ type Env struct {
 	Dir  string
 	Run  Runner
 	Live bool
+
+	tracked    []trackedFile
+	trackedErr error
+	trackedOK  bool
 }
 
 type Options struct {
@@ -82,7 +86,10 @@ type Options struct {
 	Version string
 }
 
-var catalog []Check
+var catalog = []Check{
+	checkWaitScript,
+	checkDockerfile,
+}
 
 func Audit(ctx context.Context, opts Options, out io.Writer) int {
 	dir, err := filepath.Abs(opts.Dir)
